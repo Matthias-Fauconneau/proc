@@ -81,7 +81,7 @@ fn main() -> ExitCode {
             println!(
                 "  fn {}({}) -> {:?}",
                 f.name,
-                f.params
+                f.parameters
                     .iter()
                     .map(|p| format!("{}: {:?}", p.name, p.ty.0))
                     .collect::<Vec<_>>()

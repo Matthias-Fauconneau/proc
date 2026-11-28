@@ -1,0 +1,26 @@
+fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
+    grid_mesh(
+        u_samples,
+        v_samples,
+        eval_point: fn(u: float, v: float) -> vec3 {
+            -- Leaf silhouette profile: parabolic envelope tapering at petiole and apex
+            envelope = sin(u * pi);
+            half_span = (width * 0.5) * envelope;
+
+            -- Curvature: depressed midrib channel (v == 0) and curved lateral lobes
+            v = v*2-1; -- Remap v from [0, 1] to [-1, 1]
+            lateral_arch = (1.0 - (v * v)) * 0.4;
+            midrib_groove = if abs(v) < 0.15 { -0.25 * (1.0 - (abs(v) / 0.15)) } else { 0.0 };
+
+            {
+                x: v * half_span,
+                y: u * length,
+                z: lateral_arch + midrib_groove
+            }
+        }
+    )
+}
+
+fn main() -> surface {
+    leaf(length: 22.0, width: 11.0)
+}
