@@ -6,9 +6,28 @@ use std::process::ExitCode;
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use chumsky::Parser;
 
+/*#[derive(Debug, Clone, PartialEq)]
+pub struct Spline {
+    pub points: Vec<[f64; 3]>,
+    pub degree: usize,
+}*/
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+    pub vertices: Vec<[f64; 3]>,
+    pub indices: Vec<[u32; 3]>,
+}
+
+/*#[derive(Debug, Clone, PartialEq)]
+pub struct Volume {
+    pub tag: String,
+    pub children: Vec<Rc<VolumeData>>,
+}*/
+
 mod ast;
 mod parser;
 mod eval;
+mod glb;
 
 fn print_usage(program_name: &str) {
     eprintln!(
@@ -101,7 +120,17 @@ fn main() -> ExitCode {
         match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
             Ok(result) => {
                 println!("\nExecution completed successfully:");
-                println!("  Result = {result:?}");
+                
+                match result {
+                    eval::Value::Surface(s) => {
+                        let mesh = s.to_mesh_data();
+                        let out_path = std::path::Path::new(file_path).with_extension("glb");
+                        glb::export_glb(&out_path, &mesh).expect("Failed to write GLB");
+                        println!("Exported surface mesh to '{}' ({} vertices, {} triangles)", 
+                            out_path.display(), mesh.positions.len(), mesh.indices.len() / 3);
+                    }
+                    other => println!("Result: {other:?}"),
+                }
             }
             Err(err) => {
                 eprintln!("\nRuntime Execution Error: {err}");

@@ -21,28 +21,10 @@ pub enum Value<'t> {
     Integer(i64),
     Float(f64),
 
-    //Spline(Rc<SplineData>),
-    Surface(Rc<Surface>),
-    //Volume(Rc<VolumeData>),
+    //Spline(Rc<crate::Spline>),
+    Surface(Rc<crate::Surface>),
+    //Volume(Rc<crate::Volume>),
 }
-
-/*#[derive(Debug, Clone, PartialEq)]
-pub struct SplineData {
-    pub points: Vec<[f64; 3]>,
-    pub degree: usize,
-}*/
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Surface {
-    pub vertices: Vec<[f64; 3]>,
-    pub indices: Vec<[u32; 3]>,
-}
-
-/*#[derive(Debug, Clone, PartialEq)]
-pub struct VolumeData {
-    pub tag: String,
-    pub children: Vec<Rc<VolumeData>>,
-}*/
 
 impl Value<'_> {
     pub fn as_float(&self) -> Result<f64, String> {
@@ -416,7 +398,7 @@ impl<'t> Interpreter<'t> {
                     let mut row_anchor: Option<(u32, [f64; 3])> = None;
 
                     for j in 0..=v_samples {
-                        let v = (j as f64 / v_samples as f64) * 2.0 - 1.0;
+                        let v = j as f64 / v_samples as f64;
                         let pt = self.invoke_callable(
                             eval_fn.clone(),
                             vec![(Some("u"), Value::Float(u)), (Some("v"), Value::Float(v))],
@@ -521,7 +503,7 @@ impl<'t> Interpreter<'t> {
                     vertices.len(),
                     indices.len()
                 );
-                Ok(Value::Surface(Rc::new(Surface {
+                Ok(Value::Surface(Rc::new(crate::Surface {
                     vertices,
                     indices,
                 })))
