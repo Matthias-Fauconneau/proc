@@ -1,3 +1,4 @@
+#![feature(iterator_try_collect)]
 use std::env;
 use std::fs;
 use std::process::ExitCode;
@@ -7,6 +8,7 @@ use chumsky::Parser;
 
 mod ast;
 mod parser;
+mod eval;
 
 fn print_usage(program_name: &str) {
     eprintln!(
@@ -48,7 +50,7 @@ fn main() -> ExitCode {
 	        for err in parse_result.errors() {
 	        let span = err.span().into_range();
 	        let msg = err.to_string();
-	        
+
 	        let mut report = Report::build(ReportKind::Error, (file_path.clone(), span.clone()))
 	            .with_message("Syntax Error")
 	            .with_label(
@@ -56,7 +58,7 @@ fn main() -> ExitCode {
 	                    .with_message(msg)
 	                    .with_color(Color::Red),
 	            );
-        
+
             let expected: Vec<_> = err
                 .expected()
                 .map(|pat| format!("{pat}"))
@@ -75,7 +77,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    if let Some(module) = parse_result.into_output() {
+    /*if let Some(module) = parse_result.into_output() {
         println!("Successfully parsed {} function(s):\n", module.functions.len());
         for f in &module.functions {
             println!(
@@ -89,6 +91,22 @@ fn main() -> ExitCode {
                 f.return_type.0
             );
             println!("     statements: {}", f.body.0.statements.len());
+        }
+    }*/
+
+    if let Some(module) = parse_result.into_output() {
+        let interpreter = eval::Interpreter::new(module);
+
+        // Call entry point `main()`
+        match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
+            Ok(result) => {
+                println!("\nExecution completed successfully:");
+                println!("  Result = {result:?}");
+            }
+            Err(err) => {
+                eprintln!("\nRuntime Execution Error: {err}");
+                return ExitCode::FAILURE;
+            }
         }
     }
 

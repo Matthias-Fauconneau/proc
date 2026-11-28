@@ -49,7 +49,7 @@ pub enum UnaryOp {
     Not,        // !
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Expr<'t> {
     Bool(bool),
     Integer(i64),
@@ -83,13 +83,13 @@ pub enum Expr<'t> {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Arg<'t> {
     pub name: Option<&'t str>,
     pub value: Spanned<Expr<'t>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Statement<'t> {
     Binding {
         name: &'t str,
@@ -98,13 +98,13 @@ pub enum Statement<'t> {
     Expr(Spanned<Expr<'t>>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Block<'t> {
     pub statements: Vec<Statement<'t>>,
     pub result: Box<Spanned<Expr<'t>>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Parameter<'t> {
     pub name: &'t str,
     pub ty: Spanned<Type<'t>>,
