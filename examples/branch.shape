@@ -124,22 +124,22 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
 }
 
 -- Opposite decussate pair (two leaves at 180° to each other, angled upward)
-fn decussate_pair(leaf: surface, pitch: float = 38. * pi/180.) -> surface {
+fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 38. * pi/180.) -> surface {
     combine([
-	    leaf |> rotate_x(angle: pitch) |> rotate_z(angle: 0.),
-	    leaf |> rotate_x(angle: pitch) |> rotate_z(angle: pi),
+	    leaf |> rotate_x(pitch + (rand(seed,depth,i,0)*2-1)*6/180*pi) |> rotate_y((rand(seed,depth,i,2)*2-1)*5/180*pi) |> rotate_z(0.),
+	    leaf |> rotate_x(pitch + (rand(seed,depth,i,1)*2-1)*6/180*pi) |> rotate_y((rand(seed,depth,i,3)*2-1)*5/180*pi) |> rotate_z(pi),
     ])
 }
 
 -- Terminal cluster instantiated at recursion base case
-fn terminal_foliage(leaf: surface, count: int = 3) -> surface {
+fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> surface {
     combine(range(0, count) |>> fn(i: int) -> surface {
         s = i / count;
         z_offset = i * 3.5;
-        decussate_angle = i * pi/2;
-        scale_f = 1. - s / 3;
+        decussate_angle = i * pi/2 + (rand(seed, depth, i, 4)*2-1) * 8*pi/180;
+        scale_f = (1 - s/3) * (1 + (rand(seed, depth, i, 5)*2-1)/8);
 		-- Shift along the branchlet tip
-        place(decussate_pair(leaf, pitch: 32. + s * 10.) |> scale(scale_f), on: {
+        place(decussate_pair(leaf, seed, depth, i, pitch: 32. + s * 10.) |> scale(scale_f), on: {
             position:{ x: 0., y: z_offset, z: 0. },
             normal:  { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) },
             tangent: { x: 0., y: 1., z: 0. },
@@ -168,26 +168,29 @@ fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14,
 }
 
 fn build_branch(
+	seed: int,
     depth: int,
+    id: int,
     length: float,
     r_base: float,
     r_tip: float,
-    curve_bend: float,
     leaf: surface
 ) -> surface {
     -- Base case: leaf cluster at terminal branchlet
     if depth <= 0 {
-    	terminal_foliage(leaf, count: 3)
+    	terminal_foliage(leaf, seed, depth, count: 3)
     } else {
-        -- Build local guide spline with procedural arch/gnarl
-        stem_spline = spline([
-            { x: 0.,               y: 0.,              z: 0. },
-            { x: curve_bend * 0.3, y: length * 0.35,   z: curve_bend * 0.1 },
-            { x: curve_bend * 0.8, y: length * 0.70,   z: -curve_bend * 0.2 },
-            { x: curve_bend,       y: length,          z: 0. },
+    	bend_x = (rand(seed, depth, id, 0)*2-1) * (length * 0.18);
+        bend_z = (rand(seed, depth, id, 1)*2-1) * (length * 0.18);
+        mid_sag = (rand(seed, depth, id, 2)*2-1) * (length * 0.08);
+        
+        stem_spline = spline(points: [
+            { x: 0.,              y: 0.,             z: 0. },
+            { x: bend_x * 0.4,    y: length * 0.35,  z: bend_z * 0.3 + mid_sag },
+            { x: bend_x * 0.85,   y: length * 0.70,  z: bend_z * 0.75 - mid_sag },
+            { x: bend_x,          y: length,         z: bend_z },
         ]);
 
-        -- Loft the branch cylinder
         wood_mesh = loft_branch(
             spline: stem_spline,
             r_base: r_base,
@@ -196,38 +199,42 @@ fn build_branch(
             v_samples: 8,
         );
 
-        -- Sample frames near tip for child branching
+        -- Sample frames near tip
         -- Opposite decussate branching: twist child frames by 90 degrees
-        frame_l = eval_frame(stem_spline, 0.90) |> twist( pi/2);
-        frame_r = eval_frame(stem_spline, 0.96) |> twist(-pi/2);
+        frame_l = eval_frame(stem_spline, 0.90) |> twist( pi/2 + (rand(seed, depth, id, 3)*2-1) * 12/180*pi);
+        frame_r = eval_frame(stem_spline, 0.96) |> twist(-pi/2 + (rand(seed, depth, id, 4)*2-1) * 12/180*pi);
 
-        -- Child branch geometry parameters (natural Leonardo-like tapering: r_child ~ r_tip * 0.7)
-        child_len = length * 0.72;
-        child_r_base = r_tip * 0.95;
-        child_r_tip = r_tip * 0.45;
+        -- Branch angle and length scaling
+        child_scale_l = 0.70 + (rand(seed, depth, id, 5)*2-1) * 0.08;
+        child_scale_r = 0.68 + (rand(seed, depth, id, 6)*2-1) * 0.08;
 
+        pitch_l = (32. + (rand(seed, depth, id, 7)*2-1) * 7.0)*pi/180;
+        pitch_r = (-29. + (rand(seed, depth, id, 8)*2-1) * 7.0)*pi/180;
+        
         -- Recursive instantiation for Left Subtree
         child_left_mesh = build_branch(
+        	seed,
             depth: depth - 1,
-            length: child_len,
-            r_base: child_r_base,
-            r_tip: child_r_tip,
-            curve_bend: -curve_bend * 0.6 + 3.0,
+            id: id * 2 + 0,
+            length: length * child_scale_l,
+            r_base: r_tip * 0.90,
+            r_tip: r_tip * 0.42,
             leaf,
         )
-        |> rotate_x(angle: 34. *pi/180)
+        |> rotate_x(pitch_l)
         |> place(on: frame_l);
 
         -- Recursive instantiation for Right Subtree
         child_right_mesh = build_branch(
+            seed,
             depth: depth - 1,
-            length: child_len * 0.92,
-            r_base: child_r_base * 0.95,
-            r_tip: child_r_tip,
-            curve_bend: curve_bend * 0.5 - 2.5,
+            id: id * 2 + 1,
+            length: length * child_scale_r,
+            r_base: r_tip * 0.88,
+            r_tip: r_tip * 0.40,
             leaf,
         )
-        |> rotate_x(angle: -30. *pi/180)
+        |> rotate_x(pitch_r)
         |> place(on: frame_r);
 
         combine([
@@ -274,37 +281,54 @@ fn pencil_root(height: float, radius: float) -> surface {
     )
 }
 
-fn scatter_pneumatophores(count: int, scatter_radius: float, height: float, root_radius: float) -> surface {
+fn scatter_pneumatophores(seed: int, count: int, scatter_radius: float, height: float, root_radius: float) -> surface {
     root = pencil_root(height, radius: root_radius);
 	combine(range(0, count) |>> fn(i: int) -> surface {
         -- Vogel spiral distribution for natural radial ground density
         theta = i * pi * (3-sqrt(5.));
         r = scatter_radius * sqrt((i+1) / count);
-        -- Height jitter
-        scale = 3/4 + 1/2 * abs(sin(i * 5.7));
+        -- Map continuous coordinates into spatial integer bins for stable hash lookup
+        cell_x = int(r * cos(theta)/4);
+        cell_z = int(r * sin(theta)/4);
+        -- Coordinate jitter
+        jx = (rand(seed, cell_x, 0, cell_z)*2-1) * 2.5;
+        jz = (rand(seed, cell_x, 1, cell_z)*2-1) * 2.5;
+        h_scale = 3/4 + rand(seed, cell_x, 2, cell_z) * 0.55;
 
-        root |> place(on: {
-            position:{ x: r * cos(theta), y: 0., z: r * sin(theta) },
-            normal:  { x: 1., y: 0., z: 0. },
-            tangent: { x: 0., y: 1., z: 0. },
-            scale:   scale,
-        })
+        tilt_x = (rand(seed, cell_x, 3, cell_z)*2-1) * 5/180*pi;
+        tilt_z = (rand(seed, cell_x, 4, cell_z)*2-1) * 5/180*pi;
+
+        pos_x = r * cos(theta) + jx;
+        pos_z = r * sin(theta) + jz;
+        
+        root
+        	|> scale(h_scale)
+	        |> rotate_x(angle: tilt_x)
+	        |> rotate_z(angle: tilt_z)
+	        |> place(on: {
+	            position:{ x: r * cos(theta), y: 0., z: r * sin(theta) },
+	            normal:  { x: 1., y: 0., z: 0. },
+	            tangent: { x: 0., y: 1., z: 0. },
+	            scale:   scale,
+	        })
     })
 }
 
-fn main() -> surface {
+fn main(seed: int) -> surface {
     combine([
 	    build_branch(
+			seed,
 	        depth: 4,
-	        length: 50.,
-	        r_base: 5.2,
-	        r_tip: 3.6,
-	        curve_bend: 6.0,
+			id: 0,
+	        length: 52.,
+	        r_base: 5.4,
+	        r_tip: 3.8,
 	        leaf: leaf(length: 10., width: 4.2),
 	    ),
 		scatter_pneumatophores(
-	    	count: 36,
-	        scatter_radius: 75.,
+			seed,
+	    	count: 52,
+	        scatter_radius: 80.,
 	        height: 12.,
 	        root_radius: 0.65
 	    ),

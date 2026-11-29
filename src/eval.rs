@@ -60,6 +60,12 @@ impl FromValue<'_> for f32 {
     }
 }
 
+impl FromValue<'_> for u64 {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        value.as_int().map(|i| i as u64)
+    }
+}
+
 impl FromValue<'_> for i64 {
     fn from_value(value: &Value) -> Result<Self, String> {
         value.as_int()
@@ -193,11 +199,8 @@ impl<'t> Args<'t> {
     }
 
     /// Fetches an optional argument with a fallback default.
-    pub fn get_or<T: FromValue<'t>>(&mut self, name: &str, pos: usize, default: T) -> Result<T, String> {
-        match self.get::<T>(name, pos) {
-            Ok(val) => Ok(val),
-            Err(_) => Ok(default),
-        }
+    pub fn get_or<T: FromValue<'t>>(&mut self, name: &str, pos: usize, default: T) -> T {
+        self.get::<T>(name, pos).unwrap_or(default)
     }
 
     /*/// Fetches an optional argument returning `Option<T>`.
@@ -282,10 +285,11 @@ impl<'t> Interpreter<'t> {
 
     fn register_builtins(&mut self) {
         let builtins = [
-            "abs", "sin", "cos", "sqrt",
+            "abs", "sin", "cos", "sqrt", "int",
             "range",
             "place",
             "spline", "eval_frame",
+            "rand",
             "grid_mesh",
             "combine",
         ];
@@ -483,11 +487,11 @@ impl<'t> Interpreter<'t> {
                 let target = self.eval_expr(&callee.0, env)?;
                 let mut evaluated_args = vec![(None, lhs)];
                 evaluated_args.extend(self.eval_args(args, env)?);
-                self.invoke_callable(target, evaluated_args).map_err(|s| format!("pipe call {rhs:?}"))
+                self.invoke_callable(target, evaluated_args)
             }
             _ => {
                 let target = self.eval_expr(rhs, env)?;
-                self.invoke_callable(target, vec![(None, lhs)]).map_err(|s| format!("pipe closure {rhs:?}"))
+                self.invoke_callable(target, vec![(None, lhs)])
             }
         }
     }
@@ -506,13 +510,13 @@ impl<'t> Interpreter<'t> {
                 res
             }
 
-            Value::Function(fn_name) => {
-                let func = self.functions.get(&fn_name).ok_or_else(|| {
-                    format!("User function '{fn_name}' not found")
+            Value::Function(name) => {
+                let func = self.functions.get(&name).ok_or_else(|| {
+                    format!("User function '{name}' not found")
                 })?;
                 let mut call_env = self.global_env.clone();
                 call_env.push_scope();
-                self.bind_parameters(&func.parameters, &args, &mut call_env)?;
+                self.bind_parameters(&func.parameters, &args, &mut call_env).map_err(|s| format!("{name}: {s}"))?;
                 let res = self.eval_block(&func.body.0, &mut call_env);
                 call_env.pop_scope();
                 res
@@ -578,6 +582,7 @@ impl<'t> Interpreter<'t> {
             "cos" => Value::Float(args.get::<f32>("x", 0)?.cos()),
             "sqrt" => Value::Float(args.get::<f32>("x", 0)?.sqrt()),
             "abs" => Value::Float(args.get::<f32>("x", 0)?.abs()),
+            "int" => Value::Integer(args.get::<f32>("x", 0)? as i64),
 
             "range" => Value::List(
             	(args.get::<i64>("start", 0)?..args.get::<i64>("end", 1)?).into_iter().map(|i| Value::Integer(i)).collect()
@@ -614,11 +619,37 @@ impl<'t> Interpreter<'t> {
                 	combined.vertices.len(), combined.indices.len());
                 Value::Surface(Rc::new(combined))
             },
+
+            "rand" => {
+	            let seed = args.get_or::<u64>("seed", 0, 0);
+	            let [x, y, z] = [(1,"x"),(2,"y"),(3,"z")].map(|(i,a)| args.get_or::<i64>(a, i, 0));
+	            
+	            #[inline]
+	            fn hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
+	                // 64-bit primes for coordinate mixing
+	                const P1: u64 = 0x9e3779b97f4a7c15;
+	                const P2: u64 = 0xbf58476d1ce4e5b9;
+	                const P3: u64 = 0x94d049bb133111eb;
+	                const P4: u64 = 0xbf58476d1ce4e5b9;
+	            
+	                let mut h = seed.wrapping_mul(P1);
+	                h ^= (x as u64).wrapping_mul(P2);
+	                h = (h ^ (h >> 30)).wrapping_mul(P3);
+	                h ^= (y as u64).wrapping_mul(P4);
+	                h = (h ^ (h >> 27)).wrapping_mul(P1);
+	                h ^= (z as u64).wrapping_mul(P2);
+	                h = (h ^ (h >> 31)).wrapping_mul(P3);
+	                h ^= h >> 33;
+	            
+	                (h >> 11) as f64 / ((1u64 << 53) as f64) // [0.0, 1.0)
+	            }
+				Value::Float(hash_coords(seed, x, y, z) as f32)
+            }
             
             "grid_mesh" => {
                 // Resolves u_samples, v_samples, and eval_point closure
-                let u_samples = args.get_or("u_samples", 0, 4)?;
-                let v_samples = args.get_or("v_samples", 1, 4)?;
+                let u_samples = args.get_or("u_samples", 0, 4);
+                let v_samples = args.get_or("v_samples", 1, 4);
                 let eval_point = args.get::<Value>("eval_point", 2)?;
                 let mut vertices = Vec::new();
                 let mut grid_idx = vec![vec![0u32; v_samples + 1]; u_samples + 1];

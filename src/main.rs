@@ -403,7 +403,7 @@ fn main() -> ExitCode {
     let interpreter = eval::Interpreter::new(module);
 
     // Call entry point `main()`
-    match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
+    match interpreter.invoke_callable(eval::Value::Function("main"), vec![(Some("seed"),eval::Value::Integer(0))]) {
         Ok(result) => {
             println!("\nExecution completed successfully:");
 
