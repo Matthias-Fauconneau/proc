@@ -1,20 +1,9 @@
-fn scale(surface: surface, factor: float) -> surface {
+fn scale(surface: surface, scale: float) -> surface {
     surface |> place(on: {
         position: { x: 0., y: 0., z: 0. },
         tangent:  { x: 0., y: 1., z: 0. },
         normal:   { x: 1., y: 0., z: 0. },
-        scale:    factor
-    })
-}
-
-fn rotate_z(surface: surface, angle: float) -> surface {
-    c = cos(angle);
-    s = sin(angle);
-	surface |> place(on: {
-        position:{ x: 0., y: 0., z: 0. },
-        normal:  { x: c,  y: s,  z: 0. },  -- Rotated +X
-        tangent: { x: -s, y: c,  z: 0. },  -- Rotated +Y
-        scale:   1.
+        scale:    scale
     })
 }
 
@@ -30,13 +19,24 @@ fn rotate_x(surface: surface, angle: float) -> surface {
 }
 
 -- Rotate around Y axis (angle in degrees)
-fn rotate_z(surface: surface, angle: float) -> surface {
+fn rotate_y(surface: surface, angle: float) -> surface {
     c = cos(angle);
     s = sin(angle);
 	surface |> place(on: {
         position:{ x: 0., y: 0., z: 0. },
         normal:  { x: c , y: 0., z: -s },  -- Rotated +X
         tangent: { x: 0., y: 1., z: 0. },  -- Invariant +Y
+        scale:   1.
+    })
+}
+
+fn rotate_z(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+	surface |> place(on: {
+        position:{ x: 0., y: 0., z: 0. },
+        normal:  { x: c,  y: s,  z: 0. },  -- Rotated +X
+        tangent: { x: -s, y: c,  z: 0. },  -- Rotated +Y
         scale:   1.
     })
 }
@@ -67,31 +67,18 @@ fn rotate_axis(surface: surface, axis: vec3, angle: float) -> surface {
     })
 }
 
-fn stem(
-    spline: spline,
-    base_radius: float,
-    tip_radius: float,
-    u_samples: int = 24, -- longitudinal resolution along curve
-    v_samples: int = 12  -- radial ring resolution (azimuthal)
-) -> surface {
+fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 16) -> surface {
     grid_mesh(
         u_samples,
-        v_samples,
+        v_samples: 8,
         fn(u: float, v: float) -> vec3 {
-            -- Evaluated moving reference frame along the spine u in [0, 1] maps along spline length
             frame = eval_frame(spline, u);
+            r = r_tip + (r_base - r_tip) * (1. - u);
 
-            -- Non-linear radius profile (quadratic basal flare + smooth apical taper)
-            -- flare gives a thicker root transition; (1 - u) tapers towards tip
-            flare = (1. - u) * (1. - u) * 0.4;
-            r = tip_radius + (base_radius - tip_radius) * (1. - u + flare);
-
-            -- Azimuthal ring parameter: v in [0.0, 1.0] wraps full 2*pi circle
             theta = v * 2. * pi;
             cos_th = cos(theta);
             sin_th = sin(theta);
 
-            -- Calculate ring point in local Frenet/RMF coordinates
             {
                 x: frame.position.x + r * (cos_th * frame.normal.x + sin_th * frame.binormal.x),
                 y: frame.position.y + r * (cos_th * frame.normal.y + sin_th * frame.binormal.y),
@@ -101,61 +88,122 @@ fn stem(
     )
 }
 
+-- Avicennia Leaf Blade (Elliptic-lanceolate with midrib)
 fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
     grid_mesh(
         u_samples,
         v_samples,
         fn(u: float, v: float) -> vec3 {
-            -- Leaf silhouette profile: parabolic envelope tapering at petiole and apex
+            -- Sinusoidal outline with slightly acute apex
             envelope = sin(u * pi);
             half_span = (width * 1./2.) * envelope;
-
-            -- Curvature: depressed midrib channel (v == 0) and curved lateral lobes
             v = v*2-1; -- Remap v from [0, 1] to [-1, 1]
-            lateral_arch = (1. - (v * v)) * 0.4;
-            midrib_groove = if abs(v) < 0.15 { -0.25 * (1.0 - (abs(v) / 0.15)) } else { 0. };
-
+            camber = (1. - (v * v)) / 4;
             {
                 x: v * half_span,
                 y: u * length,
-                z: lateral_arch + midrib_groove
+                z: camber,
             }
         }
     )
 }
 
+-- Opposite decussate pair (two leaves at 180° to each other, angled upward)
+fn leaf_pair(leaf: surface, pitch: float = 38. * pi/180.) -> surface {
+    combine([
+	    leaf |> rotate_x(angle: pitch) |> rotate_z(angle: 0.),
+	    leaf |> rotate_x(angle: pitch) |> rotate_z(angle: pi),
+    ])
+}
+
+fn foliage(limb: spline, leaf: surface) -> surface {
+	combine(range(0, 6) |>> fn(i: int) -> surface {
+        s = i / 5.;
+        t = 1/4 + s * 3/4;
+        frame = eval_frame(limb, t);
+        -- Alternate 90° at each node (decussate phyllotaxis)
+        decussate_angle = i * pi/2;
+
+        leaf_pair(leaf)
+        	|> scale(1. - s * 0.45)
+            |> rotate_y(decussate_angle)
+            |> place(on: frame)
+    })
+}
+
+fn pencil_root(height: float, radius: float) -> surface {
+    grid_mesh(
+        u_samples: 8,
+        v_samples: 6,
+        fn(u: float, v: float) -> vec3 {
+            -- Rounded apex dome near tip (u > 0.85)
+            r = if u > 0.85 {
+                radius * cos(((u - 0.85) / 0.15) * (pi * 0.5))
+            } else {
+                radius
+            };
+
+            theta = v * 2. * pi;
+            {
+                x: r * cos(theta),
+                y: u * height,
+                z: r * sin(theta),
+            }
+        },
+    )
+}
+
+fn scatter_pneumatophores(count: int, scatter_radius: float, height: float, root_radius: float) -> surface {
+    root = pencil_root(height, radius: root_radius);
+	combine(range(0, count) |>> fn(i: int) -> surface {
+        -- Vogel spiral distribution for natural radial ground density
+        theta = i * pi * (3-sqrt(5.));
+        r = scatter_radius * sqrt((i+1) / count);
+        -- Height jitter
+        scale = 3/4 + 1/2 * abs(sin(i * 4.3));
+
+        root |> place(on: {
+            position:{ x: r * cos(theta), y: 0., z: r * sin(theta) },
+            normal:  { x: 1., y: 0., z: 0. },
+            tangent: { x: 0., y: 1., z: 0. },
+            scale:   scale,
+        })
+    })
+}
+
 fn main() -> surface {
-	spline = spline([
+	trunk_curve = spline(points: [
         { x: 0.,  y: 0.,  z: 0. },
-        { x: 3.,  y: 20., z: 2. },
-        { x: -2., y: 45., z: 8. },
-        { x: 1.,  y: 70., z: 12. }
+        { x: 2.,  y: 20., z: 1. },
+        { x: -1., y: 45., z: -1. },
+        { x: 0.,  y: 65., z: 0. },
     ]);
+    trunk_solid = loft_branch(spline: trunk_curve, r_base: 5.5, r_tip: 3.2, u_samples: 20);
 
-    stem = stem(
-        spline,
-        base_radius: 2.4,
-        tip_radius: 0.6,
-        u_samples: 24,
-        v_samples: 12,
+    limb_l = spline(points: [
+        { x: 0.,   y: 65.,  z: 0. },
+        { x: -18., y: 95.,  z: 8. },
+        { x: -38., y: 125., z: 12. },
+    ]);
+    limb_l_branch = loft_branch(spline: limb_l, r_base: 3.0, r_tip: 1.2, u_samples: 16);
+
+    limb_r = spline(points: [
+        { x: 0.,  y: 65.,  z: 0. },
+        { x: 20., y: 92.,  z: -6. },
+        { x: 42., y: 120., z: -10. },
+    ]);
+    limb_r_branch = loft_branch(spline: limb_r, r_base: 2.8, r_tip: 1.1, u_samples: 16);
+
+    leaf = leaf(length: 12., width: 5.0);
+	foliage_l = foliage(limb_l, leaf);
+    foliage_r = foliage(limb_r, leaf);
+
+    pneumatophores = scatter_pneumatophores(
+        count: 36,
+        scatter_radius: 65.,
+        height: 14.,
+        root_radius: 0.7
     );
-    
-    leaf = leaf(length: 16., width: 8.);
-	count = 3;
-	leaves = range(0, count)
-        |>> fn(i: int) -> surface {
-            s = i / (count - 1);
-            t = 0.15 + s * (0.95 - 0.15);
 
-            -- Sample frame, apply alternating distichous angle (180 deg) + slight twist
-            frame = eval_frame(spline, t);
-            leaf
-                |> scale(factor: 1. - s * 0.65)
-                |> rotate_x(angle: 32. * (1. - s * 0.45))
-                |> rotate_z(angle: i * 180.)
-                |> place(on: frame)
-        }
-        |> combine;
-
-    combine([stem, leaves])
+    combine([trunk_solid, limb_l_branch, limb_r_branch, foliage_l, foliage_r, pneumatophores])
 }

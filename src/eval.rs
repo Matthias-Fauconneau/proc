@@ -115,7 +115,7 @@ impl FromValue<'_> for Frame {
     fn from_value(value: &Value) -> Result<Self, String> {
         let map = match value {
             Value::Tuple(m) => m,
-            other => return Err(format!("Expected Frame record {{ origin, tangent, normal, scale }}, found {other:?}")),
+            other => return Err(format!("Expected Frame record {{ position, tangent, normal, scale }}, found {other:?}")),
         };
 
         let position = map.get("position")
@@ -282,7 +282,7 @@ impl<'t> Interpreter<'t> {
 
     fn register_builtins(&mut self) {
         let builtins = [
-            "abs", "sin", "cos",
+            "abs", "sin", "cos", "sqrt",
             "range",
             "place",
             "spline", "eval_frame",
@@ -576,6 +576,7 @@ impl<'t> Interpreter<'t> {
         let result = match name {
             "sin" => Value::Float(args.get::<f32>("x", 0)?.sin()),
             "cos" => Value::Float(args.get::<f32>("x", 0)?.cos()),
+            "sqrt" => Value::Float(args.get::<f32>("x", 0)?.sqrt()),
             "abs" => Value::Float(args.get::<f32>("x", 0)?.abs()),
 
             "range" => Value::List(
