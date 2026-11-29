@@ -78,7 +78,7 @@ fn rotate_z(surface: surface, angle: float) -> surface {
     })
 }
 
--- Avicennia Leaf Blade (Elliptic-lanceolate with midrib)
+-- Avicennia Leaf Blade (Elliptic-lanceolate with midrib and camber)
 fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
     grid_mesh(
         u_samples,
@@ -87,7 +87,7 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
             envelope = sin(u * pi);
             half_span = (width / 2.) * envelope;
             v = v * 2. - 1.;
-            camber = (1. - (v * v)) * 0.35;
+            camber = (1. - (v * v)) * 0.45;
             {
                 x: v * half_span,
                 y: u * length,
@@ -101,8 +101,8 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
 fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 38. * pi / 180.) -> surface {
     j_p0 = (rand(seed, depth, i, 0) * 2. - 1.) * 6. * pi / 180.;
     j_p1 = (rand(seed, depth, i, 1) * 2. - 1.) * 6. * pi / 180.;
-    j_r0 = (rand(seed, depth, i, 2) * 2. - 1.) * 5. * pi / 180.;
-    j_r1 = (rand(seed, depth, i, 3) * 2. - 1.) * 5. * pi / 180.;
+    j_r0 = (rand(seed, depth, i, 2) * 2. - 1.) * 6. * pi / 180.;
+    j_r1 = (rand(seed, depth, i, 3) * 2. - 1.) * 6. * pi / 180.;
 
     combine([
         leaf |> rotate_x(pitch + j_p0) |> rotate_y(j_r0) |> rotate_z(0.),
@@ -114,12 +114,12 @@ fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 3
 fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> surface {
     combine(range(0, count) |>> fn(i: int) -> surface {
         s = i / count;
-        z_offset = i * 3.2;
-        decussate_angle = i * pi / 2. + (rand(seed, depth, i, 4) * 2. - 1.) * 8. * pi / 180.;
-        scale_f = (1. - s * 0.35) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.12);
+        z_offset = i * 4.2;
+        decussate_angle = i * pi / 2. + (rand(seed, depth, i, 4) * 2. - 1.) * 10. * pi / 180.;
+        scale_f = (1. - s * 0.30) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.15);
 
         place(
-            decussate_pair(leaf, seed, depth, i, pitch: 32. * pi / 180. + s * 10. * pi / 180.) |> scale(scale_f),
+            decussate_pair(leaf, seed, depth, i, pitch: 30. * pi / 180. + s * 12. * pi / 180.) |> scale(scale_f),
             on: {
                 position: { x: 0., y: z_offset, z: 0. },
                 normal:   { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) },
@@ -130,7 +130,7 @@ fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> sur
     })
 }
 
--- Lofted branch with basal buttress flare
+-- Lofted branch with basal flare
 fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14, v_samples: int = 8) -> surface {
     grid_mesh(
         u_samples,
@@ -151,6 +151,7 @@ fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14,
     )
 }
 
+-- Spreading deliquescent branching hierarchy
 fn build_branch(
     seed: int,
     depth: int,
@@ -161,17 +162,17 @@ fn build_branch(
     leaf: surface
 ) -> surface {
     if depth <= 0 {
-        terminal_foliage(leaf, seed, depth, count: 3)
+        terminal_foliage(leaf, seed, depth, count: 4)
     } else {
-        -- Tortuous S-curve guide spline
-        bend_x = (rand(seed, depth, id, 0) * 2. - 1.) * (length * 0.28);
-        bend_z = (rand(seed, depth, id, 1) * 2. - 1.) * (length * 0.28);
-        mid_sag = (rand(seed, depth, id, 2) * 2. - 1.) * (length * 0.12);
+        -- Gnarled S-curve spine terminating exactly at the fork apex (u = 1.0)
+        bend_x = (rand(seed, depth, id, 0) * 2. - 1.) * (length * 0.30);
+        bend_z = (rand(seed, depth, id, 1) * 2. - 1.) * (length * 0.30);
+        mid_sag = (rand(seed, depth, id, 2) * 2. - 1.) * (length * 0.14);
 
         stem_spline = spline(points: [
             { x: 0.,             y: 0.,             z: 0. },
             { x: bend_x * 0.45,  y: length * 0.35,  z: bend_z * 0.30 + mid_sag },
-            { x: bend_x * 0.90,  y: length * 0.70,  z: bend_z * 0.80 - mid_sag },
+            { x: bend_x * 0.85,  y: length * 0.70,  z: bend_z * 0.75 - mid_sag },
             { x: bend_x,         y: length,         z: bend_z },
         ]);
 
@@ -183,58 +184,45 @@ fn build_branch(
             v_samples: 8,
         );
 
-        -- Sample frames slightly deeper to guarantee clean overlap
-        f_left_raw = eval_frame(stem_spline, 0.82);
-        f_right_raw = eval_frame(stem_spline, 0.86);
+        -- Attach directly to the apex frame to eliminate the uncapped shelf
+        apex_frame = eval_frame(stem_spline, 0.98);
 
-        -- Divergent azimuthal twist (branches emerge on opposing lateral flanks)
-        twist_l = pi / 2. + (rand(seed, depth, id, 3) * 2. - 1.) * 15. * pi / 180.;
-        twist_r = -pi / 2. + (rand(seed, depth, id, 4) * 2. - 1.) * 15. * pi / 180.;
+        -- Primary limbs fork in a 3-way spreading whorl (120° apart); higher twigs fork in pairs (180°)
+        fork_count = if depth >= 3 { 3 } else { 2 };
+        
+        -- Leonardo's rule sizing: sum(r_child^2) ≈ r_tip^2
+        child_r_base = r_tip * (if fork_count == 3 { 0.55 } else { 0.68 });
+        child_r_tip  = child_r_base * 0.45;
+        child_len    = length * (if depth >= 3 { 0.68 } else { 0.60 });
 
-        frame_l = f_left_raw |> twist(twist_l);
-        frame_r = f_right_raw |> twist(twist_r);
+        child_branches = combine(range(0, fork_count) |>> fn(k: int) -> surface {
+            azimuth_base = k * (2. * pi / fork_count);
+            azimuth_jitter = (rand(seed, depth, id * 4 + k, 3) * 2. - 1.) * 16. * pi / 180.;
+            azimuth = azimuth_base + azimuth_jitter;
 
-        -- Wide spreading pitch angles for deliquescent habit (46° to 56°)
-        pitch_l = (48. + (rand(seed, depth, id, 7) * 2. - 1.) * 8.) * pi / 180.;
-        pitch_r = (-50. + (rand(seed, depth, id, 8) * 2. - 1.) * 8.) * pi / 180.;
+            -- Broad spreading pitch: 52° to 64° for open canopy
+            pitch = (54. + (rand(seed, depth, id * 4 + k, 4) * 2. - 1.) * 8.) * pi / 180.;
 
-        -- Steeper length falloff to keep crown wide rather than tall
-        scale_l = 0.60 + (rand(seed, depth, id, 5) * 2. - 1.) * 0.05;
-        scale_r = 0.58 + (rand(seed, depth, id, 6) * 2. - 1.) * 0.05;
+            child_frame = apex_frame |> twist(azimuth);
 
-        -- Leonardo's rule: child radii properly sized to prevent uncapped rings
-        child_r_base = r_tip * 0.72;
-        child_r_tip = r_tip * 0.38;
+            build_branch(
+                seed,
+                depth: depth - 1,
+                id: id * 4 + k,
+                length: child_len * (0.92 + (rand(seed, depth, id * 4 + k, 5) * 2. - 1.) * 0.12),
+                r_base: child_r_base,
+                r_tip: child_r_tip,
+                leaf: leaf,
+            )
+            |> rotate_x(pitch)
+            |> place(on: child_frame)
+        });
 
-        child_l = build_branch(
-            seed,
-            depth: depth - 1,
-            id: id * 2 + 0,
-            length: length * scale_l,
-            r_base: child_r_base,
-            r_tip: child_r_tip,
-            leaf: leaf,
-        )
-        |> rotate_x(pitch_l)
-        |> place(on: frame_l);
-
-        child_r = build_branch(
-            seed,
-            depth: depth - 1,
-            id: id * 2 + 1,
-            length: length * scale_r,
-            r_base: child_r_base,
-            r_tip: child_r_tip,
-            leaf: leaf,
-        )
-        |> rotate_x(pitch_r)
-        |> place(on: frame_r);
-
-        -- Infill foliage on intermediate limbs
-        mid_foliage = if depth <= 2 {
-            f_mid = eval_frame(stem_spline, 0.55);
+        -- Infill decussate foliage along secondary and tertiary limbs
+        intermediate_foliage = if depth <= 2 {
+            f_mid = eval_frame(stem_spline, 0.60);
             decussate_pair(leaf, seed, depth, id, pitch: 36. * pi / 180.)
-                |> scale(0.85)
+                |> scale(1.1)
                 |> place(on: f_mid)
         } else {
             combine([])
@@ -242,9 +230,8 @@ fn build_branch(
 
         combine([
             wood_mesh,
-            child_l,
-            child_r,
-            mid_foliage,
+            child_branches,
+            intermediate_foliage,
         ])
     }
 }
@@ -281,8 +268,8 @@ fn scatter_pneumatophores(seed: int, count: int, scatter_radius: float, height: 
         cell_x = int(r * cos(theta) / 4.);
         cell_z = int(r * sin(theta) / 4.);
 
-        jx = (rand(seed, cell_x, 0, cell_z) * 2. - 1.) * 2.5;
-        jz = (rand(seed, cell_x, 1, cell_z) * 2. - 1.) * 2.5;
+        jx = (rand(seed, cell_x, 0, cell_z) * 2. - 1.) * 2.8;
+        jz = (rand(seed, cell_x, 1, cell_z) * 2. - 1.) * 2.8;
         h_scale = 0.75 + rand(seed, cell_x, 2, cell_z) * 0.55;
 
         tilt_x = (rand(seed, cell_x, 3, cell_z) * 2. - 1.) * 6. * pi / 180.;
@@ -310,17 +297,17 @@ fn main(seed: int) -> surface {
             seed,
             depth: 4,
             id: 0,
-            length: 44.,
-            r_base: 6.8,
-            r_tip: 3.2,
-            leaf: leaf(length: 10., width: 4.2),
+            length: 46.,
+            r_base: 7.2,
+            r_tip: 3.8,
+            leaf: leaf(length: 16., width: 6.8),
         ),
         scatter_pneumatophores(
             seed,
-            count: 64,
-            scatter_radius: 85.,
-            height: 13.,
-            root_radius: 0.65,
+            count: 72,
+            scatter_radius: 95.,
+            height: 14.,
+            root_radius: 0.70,
         ),
     ])
 }
