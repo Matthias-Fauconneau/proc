@@ -302,31 +302,29 @@ impl Spline {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
-    pub vertices: Vec<[f32; 3]>,
+    pub positions: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 3]>,
     pub indices: Vec<[u32; 3]>,
 }
 
 impl Surface {
     pub fn transformed(&self, mat: &Mat4) -> Self {
-        let vertices = self
-            .vertices
-            .iter()
-            .map(|&p| mat.transform_point(p))
-            .collect();
-
         Self {
-            vertices,
+            positions: self.positions.iter().map(|&p| mat.transform_point(p)).collect(),
             indices: self.indices.clone(),
+            colors: self.colors.clone(),
         }
     }
 
     pub fn combine<'t>(surfaces: impl IntoIterator<Item=&'t Surface>) -> Self {
-        let mut vertices = Vec::new();
+        let mut positions = Vec::new();
         let mut indices = Vec::new();
+        let mut colors = Vec::new();
 
         for s in surfaces.into_iter() {
-            let base_offset = vertices.len() as u32;
-            vertices.extend_from_slice(&s.vertices);
+            let base_offset = positions.len() as u32;
+            positions.extend_from_slice(&s.positions);
+            colors.extend_from_slice(&s.colors);
 
             for tri in &s.indices {
                 indices.push([
@@ -338,8 +336,9 @@ impl Surface {
         }
 
         Self {
-            vertices,
+            positions,
             indices,
+            colors,
         }
     }
 }

@@ -616,7 +616,7 @@ impl<'t> Interpreter<'t> {
             "combine" => {
             	let combined = Surface::combine(args.get::<Vec<Rc<Surface>>>("surfaces", 0)?.iter().map(|v| v.as_ref()));
                 println!("  Combined sub-meshes into {} vertices, {} triangles",
-                	combined.vertices.len(), combined.indices.len());
+                	combined.positions.len(), combined.indices.len());
                 Value::Surface(Rc::new(combined))
             },
 
@@ -651,7 +651,8 @@ impl<'t> Interpreter<'t> {
                 let u_samples = args.get_or("u_samples", 0, 4);
                 let v_samples = args.get_or("v_samples", 1, 4);
                 let eval_point = args.get::<Value>("eval_point", 2)?;
-                let mut vertices = Vec::new();
+                let mut positions = Vec::new();
+                let mut colors = Vec::new();
                 let mut grid_idx = vec![vec![0u32; v_samples + 1]; u_samples + 1];
 
                 let eps_sq = 1e-8;
@@ -671,7 +672,10 @@ impl<'t> Interpreter<'t> {
                             let x = map.get("x").and_then(|v| v.as_float().ok()).unwrap();
                             let y = map.get("y").and_then(|v| v.as_float().ok()).unwrap();
                             let z = map.get("z").and_then(|v| v.as_float().ok()).unwrap();
-                            [x, y, z]
+                            let r = map.get("r").and_then(|v| v.as_float().ok()).unwrap();
+                            let g = map.get("g").and_then(|v| v.as_float().ok()).unwrap();
+                            let b = map.get("b").and_then(|v| v.as_float().ok()).unwrap();
+                            ([x, y, z], [r, g, b])
                         } else {
                         	return Err(format!("eval_point must return {{x, y, z}}, found {pt:?}"));
                         };
@@ -679,9 +683,9 @@ impl<'t> Interpreter<'t> {
                         // Detect collapsed edges (e.g. apex tip at u=1.0 or base at u=0.0)
                         let mut deduplicated_id = None;
                         if let Some((anchor_id, anchor_pt)) = row_anchor {
-                            let dx = p[0] - anchor_pt[0];
-                            let dy = p[1] - anchor_pt[1];
-                            let dz = p[2] - anchor_pt[2];
+                            let dx = p.0[0] - anchor_pt[0];
+                            let dy = p.0[1] - anchor_pt[1];
+                            let dz = p.0[2] - anchor_pt[2];
                             if (dx * dx + dy * dy + dz * dz) < eps_sq {
                                 deduplicated_id = Some(anchor_id);
                             }
@@ -690,10 +694,11 @@ impl<'t> Interpreter<'t> {
                         let v_id = match deduplicated_id {
                             Some(id) => id,
                             None => {
-                                let new_id = vertices.len() as u32;
-                                vertices.push(p);
+                                let new_id = positions.len() as u32;
+                                positions.push(p.0);
+                                colors.push(p.1);
                                 if row_anchor.is_none() {
-                                    row_anchor = Some((new_id, p));
+                                    row_anchor = Some((new_id, p.0));
                                 }
                                 new_id
                             }
@@ -730,10 +735,10 @@ impl<'t> Interpreter<'t> {
                         }
 
                         // Case C: Standard quad cell -> choose diagonal minimizing 3D chord length
-                        let p00 = vertices[v00 as usize];
-                        let p10 = vertices[v10 as usize];
-                        let p11 = vertices[v11 as usize];
-                        let p01 = vertices[v01 as usize];
+                        let p00 = positions[v00 as usize];
+                        let p10 = positions[v10 as usize];
+                        let p11 = positions[v11 as usize];
+                        let p01 = positions[v01 as usize];
 
                         let dist_diag1_sq = {
                             let dx = p00[0] - p11[0];
@@ -763,11 +768,12 @@ impl<'t> Interpreter<'t> {
 
                 println!(
                     "  GridMesh generated: {} vertices, {} triangles",
-                    vertices.len(),
+                    positions.len(),
                     indices.len()
                 );
                 Value::Surface(Rc::new(Surface {
-                    vertices,
+                    positions,
+                    colors,
                     indices,
                 }))
             },

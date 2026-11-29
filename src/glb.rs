@@ -4,29 +4,36 @@ use std::path::Path;
 
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
 }
 
 impl crate::Surface {
     pub fn to_mesh_data(&self) -> MeshData {
-        let positions = self
-            .vertices
-            .iter()
-            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
-            .collect();
-
-        let mut indices = Vec::with_capacity(self.indices.len() * 3);
-        for tri in &self.indices {
-            indices.push(tri[0]);
-            indices.push(tri[1]);
-            indices.push(tri[2]);
+        MeshData {
+            positions: self.positions.clone(),
+            colors: self.colors.clone(),
+            indices: self.indices.iter().flat_map(|tri| tri.iter().copied()).collect(),
         }
-
-        MeshData { positions, indices }
     }
 }
 
 pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
+    let has_colors = if mesh.colors.is_empty() {
+        false
+    } else if mesh.colors.len() == mesh.positions.len() {
+        true
+    } else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "Vertex colors length ({}) does not match positions length ({})",
+                mesh.colors.len(),
+                mesh.positions.len()
+            ),
+        ));
+    };
+
     // -------------------------------------------------------------
     // 1. Compute bounding box for accessor min/max
     // -------------------------------------------------------------
@@ -49,7 +56,7 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     }
 
     // -------------------------------------------------------------
-    // 2. Build Binary Buffer (indices first, then positions)
+    // 2. Build Binary Buffer (indices, positions, optional colors)
     // -------------------------------------------------------------
     let mut bin_data = Vec::new();
 
@@ -69,6 +76,17 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     }
     let positions_length = bin_data.len() - positions_offset;
 
+    // BufferView 2: Vertex Colors (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
+    let colors_offset = bin_data.len();
+    if has_colors {
+        for c in &mesh.colors {
+            bin_data.extend_from_slice(&c[0].to_le_bytes());
+            bin_data.extend_from_slice(&c[1].to_le_bytes());
+            bin_data.extend_from_slice(&c[2].to_le_bytes());
+        }
+    }
+    let colors_length = bin_data.len() - colors_offset;
+
     // Align binary buffer to 4 bytes with zero-padding (GLB requirement)
     while bin_data.len() % 4 != 0 {
         bin_data.push(0x00);
@@ -78,15 +96,42 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     // -------------------------------------------------------------
     // 3. Assemble JSON metadata chunk
     // -------------------------------------------------------------
+    let (base_color_factor, attributes_json, extra_accessor_json, extra_buffer_view_json) =
+        if has_colors {
+            (
+                "[1.0,1.0,1.0,1.0]",
+                r#"{"POSITION":1,"COLOR_0":2}"#,
+                format!(
+                    r#",{{"bufferView":2,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
+                    mesh.colors.len()
+                ),
+                format!(
+                    r#",{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
+                    colors_offset, colors_length
+                ),
+            )
+        } else {
+            (
+                "[0.3,0.7,0.3,1.0]",
+                r#"{"POSITION":1}"#,
+                String::new(),
+                String::new(),
+            )
+        };
+
     let json_text = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"DefaultDoubleSided","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":[0.3,0.7,0.3,1.0],"roughnessFactor":0.6,"metallicFactor":0.0}}}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":1}},"indices":0,"material":0,"mode":4}}]}}],"accessors":[{{"bufferView":0,"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}},{{"bufferView":1,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}}],"bufferViews":[{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}],"buffers":[{{"byteLength":{}}}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"DefaultDoubleSided","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":0.6,"metallicFactor":0.0}}}}],"meshes":[{{"primitives":[{{"attributes":{},"indices":0,"material":0,"mode":4}}]}}],"accessors":[{{"bufferView":0,"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}},{{"bufferView":1,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}}{extra_acc}],"bufferViews":[{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}{extra_bv}],"buffers":[{{"byteLength":{}}}]}}"#,
+        base_color_factor,
+        attributes_json,
         mesh.indices.len(),
         mesh.positions.len(),
         min[0], min[1], min[2],
         max[0], max[1], max[2],
         indices_offset, indices_length,
         positions_offset, positions_length,
-        total_bin_len
+        total_bin_len,
+        extra_acc = extra_accessor_json,
+        extra_bv = extra_buffer_view_json,
     );
 
     let mut json_bytes = json_text.into_bytes();
@@ -120,4 +165,81 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     file.write_all(&bin_data)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_export_glb_with_and_without_vertex_colors() {
+        let dir = std::env::temp_dir();
+
+        // With vertex colors
+        let color_path = dir.join("test_vertex_colors.glb");
+        let mesh = MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            colors: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            indices: vec![0, 1, 2],
+        };
+        export_glb(&color_path, &mesh).expect("export with colors should succeed");
+
+        let bytes = fs::read(&color_path).unwrap();
+        assert_eq!(&bytes[0..4], b"glTF");
+        let total_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        assert_eq!(total_len, bytes.len());
+
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[16..20], b"JSON");
+        let json_str = std::str::from_utf8(&bytes[20..20 + json_len]).unwrap().trim();
+        assert!(json_str.contains(r#""COLOR_0":2"#));
+        assert!(json_str.contains(r#""baseColorFactor":[1.0,1.0,1.0,1.0]"#));
+
+        let bin_header_off = 20 + json_len;
+        let bin_len = u32::from_le_bytes(bytes[bin_header_off..bin_header_off + 4].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[bin_header_off + 4..bin_header_off + 8], b"BIN\0");
+        // 3 indices * 4 + 3 positions * 12 + 3 colors * 12 = 12 + 36 + 36 = 84 bytes
+        assert_eq!(bin_len, 84);
+        assert_eq!(bin_header_off + 8 + bin_len, bytes.len());
+
+        let bin_slice = &bytes[bin_header_off + 8..];
+        // First color starts at offset 48 (12 + 36)
+        let r0 = f32::from_le_bytes(bin_slice[48..52].try_into().unwrap());
+        let g1 = f32::from_le_bytes(bin_slice[64..68].try_into().unwrap());
+        let b2 = f32::from_le_bytes(bin_slice[80..84].try_into().unwrap());
+        assert_eq!(r0, 1.0);
+        assert_eq!(g1, 1.0);
+        assert_eq!(b2, 1.0);
+
+        let _ = fs::remove_file(&color_path);
+
+        // Without vertex colors
+        let no_color_path = dir.join("test_no_colors.glb");
+        let mesh_no_color = MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            colors: vec![],
+            indices: vec![0, 1, 2],
+        };
+        export_glb(&no_color_path, &mesh_no_color).expect("export without colors should succeed");
+        let bytes2 = fs::read(&no_color_path).unwrap();
+        let json_len2 = u32::from_le_bytes(bytes2[12..16].try_into().unwrap()) as usize;
+        let json_str2 = std::str::from_utf8(&bytes2[20..20 + json_len2]).unwrap().trim();
+        assert!(!json_str2.contains("COLOR_0"));
+        assert!(json_str2.contains(r#""baseColorFactor":[0.3,0.7,0.3,1.0]"#));
+
+        let _ = fs::remove_file(&no_color_path);
+    }
+
+    #[test]
+    fn test_export_glb_mismatched_colors_error() {
+        let path = std::env::temp_dir().join("test_bad_colors.glb");
+        let mesh = MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            colors: vec![[1.0, 0.0, 0.0]],
+            indices: vec![0, 1, 2],
+        };
+        let err = export_glb(&path, &mesh).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
 }
