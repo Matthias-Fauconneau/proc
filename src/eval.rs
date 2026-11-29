@@ -602,6 +602,7 @@ impl<'t> Interpreter<'t> {
                 frame.insert("position", to_vec3(f.position));
                 frame.insert("tangent", to_vec3(f.tangent));
                 frame.insert("normal", to_vec3(f.normal));
+                frame.insert("binormal", to_vec3(f.binormal));
                 frame.insert("scale", to_vec3(f.scale));
                 Value::Tuple(frame)
             }

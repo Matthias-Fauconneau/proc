@@ -67,11 +67,45 @@ fn rotate_axis(surface: surface, axis: vec3, angle: float) -> surface {
     })
 }
 
+fn stem(
+    spline: spline,
+    base_radius: float,
+    tip_radius: float,
+    u_samples: int = 24, -- longitudinal resolution along curve
+    v_samples: int = 12  -- radial ring resolution (azimuthal)
+) -> surface {
+    grid_mesh(
+        u_samples,
+        v_samples,
+        fn(u: float, v: float) -> vec3 {
+            -- Evaluated moving reference frame along the spine u in [0, 1] maps along spline length
+            frame = eval_frame(spline, u);
+
+            -- Non-linear radius profile (quadratic basal flare + smooth apical taper)
+            -- flare gives a thicker root transition; (1 - u) tapers towards tip
+            flare = (1. - u) * (1. - u) * 0.4;
+            r = tip_radius + (base_radius - tip_radius) * (1. - u + flare);
+
+            -- Azimuthal ring parameter: v in [0.0, 1.0] wraps full 2*pi circle
+            theta = v * 2. * pi;
+            cos_th = cos(theta);
+            sin_th = sin(theta);
+
+            -- Calculate ring point in local Frenet/RMF coordinates
+            {
+                x: frame.position.x + r * (cos_th * frame.normal.x + sin_th * frame.binormal.x),
+                y: frame.position.y + r * (cos_th * frame.normal.y + sin_th * frame.binormal.y),
+                z: frame.position.z + r * (cos_th * frame.normal.z + sin_th * frame.binormal.z),
+            }
+        },
+    )
+}
+
 fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
     grid_mesh(
         u_samples,
         v_samples,
-        eval_point: fn(u: float, v: float) -> vec3 {
+        fn(u: float, v: float) -> vec3 {
             -- Leaf silhouette profile: parabolic envelope tapering at petiole and apex
             envelope = sin(u * pi);
             half_span = (width * 1./2.) * envelope;
@@ -91,27 +125,37 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
 }
 
 fn main() -> surface {
-	stem = spline([
+	spline = spline([
         { x: 0.,  y: 0.,  z: 0. },
         { x: 3.,  y: 20., z: 2. },
         { x: -2., y: 45., z: 8. },
         { x: 1.,  y: 70., z: 12. }
     ]);
+
+    stem = stem(
+        spline,
+        base_radius: 2.4,
+        tip_radius: 0.6,
+        u_samples: 24,
+        v_samples: 12,
+    );
     
     leaf = leaf(length: 16., width: 8.);
 	count = 3;
-	range(0, count)
+	leaves = range(0, count)
         |>> fn(i: int) -> surface {
             s = i / (count - 1);
             t = 0.15 + s * (0.95 - 0.15);
 
             -- Sample frame, apply alternating distichous angle (180 deg) + slight twist
-            frame = eval_frame(stem, t);
+            frame = eval_frame(spline, t);
             leaf
                 |> scale(factor: 1. - s * 0.65)
                 |> rotate_x(angle: 32. * (1. - s * 0.45))
                 |> rotate_z(angle: i * 180.)
                 |> place(on: frame)
         }
-        |> combine
+        |> combine;
+
+    combine([stem, leaves])
 }

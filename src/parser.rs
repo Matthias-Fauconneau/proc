@@ -120,6 +120,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             .separated_by(just(','))
             .allow_trailing()
             .collect::<Vec<_>>()
+            .padded_by(ws)
             .delimited_by(just('{'), just('}'))
             .map(Expr::Tuple);
 
