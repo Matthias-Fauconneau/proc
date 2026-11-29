@@ -6,16 +6,317 @@ use std::process::ExitCode;
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use chumsky::Parser;
 
-/*#[derive(Debug, Clone, PartialEq)]
-pub struct Spline {
-    pub points: Vec<[f64; 3]>,
-    pub degree: usize,
-}*/
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub position: [f32; 3],
+    pub tangent: [f32; 3],  // +Y local axis
+    pub normal: [f32; 3],   // +X local axis
+    pub binormal: [f32; 3], // +Z local axis (derived: tangent x normal)
+    pub scale: [f32; 3],    // [sx, sy, sz]
+}
+
+impl Frame {
+	/*pub fn new(position: [f32; 3], tangent: [f32; 3], normal: [f32; 3], scale: [f32; 3]) -> Self {
+        // binormal = tangent x normal
+        let bx = tangent[1] * normal[2] - tangent[2] * normal[1];
+        let by = tangent[2] * normal[0] - tangent[0] * normal[2];
+        let bz = tangent[0] * normal[1] - tangent[1] * normal[0];
+	
+        Self {
+            position,
+            tangent,
+            normal,
+            binormal: [bx, by, bz],
+            scale,
+        }
+    }*/
+    
+	/// Derives an orthonormal reference basis given a position and tangent direction
+	pub fn from_tangent(position : [f32; 3], tangent : [f32; 3], scale : [f32; 3]) -> Self {
+	    // Reference up vector for parallel transport / rotation minimization
+	    let ref_up = if tangent[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+		
+	    // binormal = normalize(tangent x ref_up)
+	    let bx = tangent[1] * ref_up[2] - tangent[2] * ref_up[1];
+	    let by = tangent[2] * ref_up[0] - tangent[0] * ref_up[2];
+	    let bz = tangent[0] * ref_up[1] - tangent[1] * ref_up[0];
+	    let b_len = (bx * bx + by * by + bz * bz).sqrt().max(1e-6);
+	    let binormal = [bx / b_len, by / b_len, bz / b_len];
+		
+	    // normal = binormal x tangent
+	    let normal = [
+	        binormal[1] * tangent[2] - binormal[2] * tangent[1],
+	        binormal[2] * tangent[0] - binormal[0] * tangent[2],
+	        binormal[0] * tangent[1] - binormal[1] * tangent[0],
+	    ];
+		
+	    Self{position, tangent, normal, binormal, scale}
+	}
+
+    /// Converts the geometric frame into an affine transform mapping (0,0,0) -> position
+    pub fn to_mat4(&self) -> Mat4 {
+        let (p, t, n, b, s) = (self.position, self.tangent, self.normal, self.binormal, self.scale);
+        Mat4([
+            n[0] * s[0], t[0] * s[1], b[0] * s[2], p[0],
+            n[1] * s[0], t[1] * s[1], b[1] * s[2], p[1],
+            n[2] * s[0], t[2] * s[1], b[2] * s[2], p[2],
+            0.0,         0.0,         0.0,         1.0,
+        ])
+    }
+}
+
+
+#[derive(Debug, Clone, Copy)]
+pub struct Mat4(pub [f32; 16]);
+
+impl Mat4 {
+    pub fn identity() -> Self {
+        Self([
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn mul(&self, rhs: &Self) -> Self {
+        let mut out = [0.0; 16];
+        for r in 0..4 {
+            for c in 0..4 {
+                let mut sum = 0.0;
+                for k in 0..4 {
+                    sum += self.0[r * 4 + k] * rhs.0[k * 4 + c];
+                }
+                out[r * 4 + c] = sum;
+            }
+        }
+        Self(out)
+    }
+
+    pub fn scaling(s: f32) -> Self {
+        Self([
+            s,   0.0, 0.0, 0.0,
+            0.0, s,   0.0, 0.0,
+            0.0, 0.0, s,   0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn rot_x(angle: f32) -> Self {
+        let (s, c) = (angle.sin(), angle.cos());
+        Self([
+            1.0, 0.0, 0.0, 0.0,
+            0.0, c,   -s,  0.0,
+            0.0, s,   c,   0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn rot_z(angle: f32) -> Self {
+        let (s, c) = (angle.sin(), angle.cos());
+        Self([
+            c,   -s,  0.0, 0.0,
+            s,   c,   0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    /// Origin + local basis (normal as X, tangent as Y, binormal as Z)
+    pub fn from_frame(origin: [f32; 3], normal: [f32; 3], tangent: [f32; 3], binormal: [f32; 3]) -> Self {
+        Self([
+            normal[0], tangent[0], binormal[0], origin[0],
+            normal[1], tangent[1], binormal[1], origin[1],
+            normal[2], tangent[2], binormal[2], origin[2],
+            0.0,       0.0,        0.0,         1.0,
+        ])
+    }
+
+    pub fn transform_point(&self, p: [f32; 3]) -> [f32; 3] {
+        [
+            self.0[0] * p[0] + self.0[1] * p[1] + self.0[2] * p[2] + self.0[3],
+            self.0[4] * p[0] + self.0[5] * p[1] + self.0[6] * p[2] + self.0[7],
+            self.0[8] * p[0] + self.0[9] * p[1] + self.0[10] * p[2] + self.0[11],
+        ]
+    }
+}
+
+//    Mat4::from_frame(origin, normal, tangent, binormal)
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spline(Vec<[f32; 3]>);
+
+impl Spline {
+	/// Evaluates exact position and unit tangent at normalized parameter t in [0.0, 1.0]
+    pub fn eval(&self, t: f32) -> ([f32; 3], [f32; 3]) {
+        let n = self.0.len();
+        if n == 0 {
+            return ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        }
+        if n == 1 {
+            return (self.0[0], [0.0, 1.0, 0.0]);
+        }
+        if n == 2 {
+            let p0 = self.0[0];
+            let p1 = self.0[1];
+            let dir = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-8);
+            let pos = [
+                p0[0] + t * dir[0],
+                p0[1] + t * dir[1],
+                p0[2] + t * dir[2],
+            ];
+            return (pos, [dir[0] / len, dir[1] / len, dir[2] / len]);
+        }
+	
+        let num_segments = n - 1;
+        let t_clamped = t.clamp(0.0, 1.0);
+        let scaled_t = t_clamped * (num_segments as f32);
+        let seg_idx = (scaled_t.floor() as usize).min(num_segments - 1);
+        let u = scaled_t - (seg_idx as f32);
+	
+        // 4-point window with ghost-point extrapolation at endpoints
+        let p1 = self.0[seg_idx];
+        let p2 = self.0[seg_idx + 1];
+        let p0 = if seg_idx == 0 {
+            [2.0 * p1[0] - p2[0], 2.0 * p1[1] - p2[1], 2.0 * p1[2] - p2[2]]
+        } else {
+            self.0[seg_idx - 1]
+        };
+        let p3 = if seg_idx + 2 < n {
+            self.0[seg_idx + 2]
+        } else {
+            [2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1], 2.0 * p2[2] - p1[2]]
+        };
+	
+        // Centripetal knot intervals: dt = ||p_{i+1} - p_i||^0.5
+        let dist_sq = |a: [f32; 3], b: [f32; 3]| -> f32 {
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let dz = b[2] - a[2];
+            dx * dx + dy * dy + dz * dz
+        };
+	
+        let alpha = 0.5; // Centripetal
+        let dt0 = dist_sq(p0, p1).powf(alpha * 0.5).max(1e-4);
+        let dt1 = dist_sq(p1, p2).powf(alpha * 0.5).max(1e-4);
+        let dt2 = dist_sq(p2, p3).powf(alpha * 0.5).max(1e-4);
+	
+        let t0 = 0.0;
+        let t1 = t0 + dt0;
+        let t2 = t1 + dt1;
+        let t3 = t2 + dt2;
+	
+        let eval_t = t1 + u * dt1;
+	
+        // Barry & Goldman pyramid evaluation for C1 centripetal curve
+        let blend = |pa: [f32; 3], pb: [f32; 3], ta: f32, tb: f32, curr_t: f32| -> [f32; 3] {
+            let f = (curr_t - ta) / (tb - ta);
+            [
+                (1.0 - f) * pa[0] + f * pb[0],
+                (1.0 - f) * pa[1] + f * pb[1],
+                (1.0 - f) * pa[2] + f * pb[2],
+            ]
+        };
+	
+        let a1 = blend(p0, p1, t0, t1, eval_t);
+        let a2 = blend(p1, p2, t1, t2, eval_t);
+        let a3 = blend(p2, p3, t2, t3, eval_t);
+	
+        let b1 = blend(a1, a2, t0, t2, eval_t);
+        let b2 = blend(a2, a3, t1, t3, eval_t);
+	
+        let pos = blend(b1, b2, t1, t2, eval_t);
+	
+        // Exact analytical derivative of Barry & Goldman formulation
+        let da1 = [
+            (p1[0] - p0[0]) / (t1 - t0),
+            (p1[1] - p0[1]) / (t1 - t0),
+            (p1[2] - p0[2]) / (t1 - t0),
+        ];
+        let da2 = [
+            (p2[0] - p1[0]) / (t2 - t1),
+            (p2[1] - p1[1]) / (t2 - t1),
+            (p2[2] - p1[2]) / (t2 - t1),
+        ];
+        let da3 = [
+            (p3[0] - p2[0]) / (t3 - t2),
+            (p3[1] - p2[1]) / (t3 - t2),
+            (p3[2] - p2[2]) / (t3 - t2),
+        ];
+	
+        let db1 = [
+            (a2[0] - a1[0]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[0] + ((eval_t - t0) / (t2 - t0)) * da2[0],
+            (a2[1] - a1[1]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[1] + ((eval_t - t0) / (t2 - t0)) * da2[1],
+            (a2[2] - a1[2]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[2] + ((eval_t - t0) / (t2 - t0)) * da2[2],
+        ];
+	
+        let db2 = [
+            (a3[0] - a2[0]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[0] + ((eval_t - t1) / (t3 - t1)) * da3[0],
+            (a3[1] - a2[1]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[1] + ((eval_t - t1) / (t3 - t1)) * da3[1],
+            (a3[2] - a2[2]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[2] + ((eval_t - t1) / (t3 - t1)) * da3[2],
+        ];
+	
+        let d_pos = [
+            (b2[0] - b1[0]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[0] + ((eval_t - t1) / (t2 - t1)) * db2[0],
+            (b2[1] - b1[1]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[1] + ((eval_t - t1) / (t2 - t1)) * db2[1],
+            (b2[2] - b1[2]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[2] + ((eval_t - t1) / (t2 - t1)) * db2[2],
+        ];
+	
+        let tan_len = (d_pos[0] * d_pos[0] + d_pos[1] * d_pos[1] + d_pos[2] * d_pos[2]).sqrt().max(1e-8);
+        let tan = [d_pos[0] / tan_len, d_pos[1] / tan_len, d_pos[2] / tan_len];
+	
+        (pos, tan)
+    }
+
+    pub fn eval_frame(&self, t: f32) -> Frame {
+        let (position, tangent) = self.eval(t);
+        Frame::from_tangent(position, tangent, [1.0, 1.0, 1.0])
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
-    pub vertices: Vec<[f64; 3]>,
+    pub vertices: Vec<[f32; 3]>,
     pub indices: Vec<[u32; 3]>,
+}
+
+impl Surface {
+    pub fn transformed(&self, mat: &Mat4) -> Self {
+        let vertices = self
+            .vertices
+            .iter()
+            .map(|&p| mat.transform_point(p))
+            .collect();
+
+        Self {
+            vertices,
+            indices: self.indices.clone(),
+        }
+    }
+
+    pub fn combine<'t>(surfaces: impl IntoIterator<Item=&'t Surface>) -> Self {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for s in surfaces.into_iter() {
+            let base_offset = vertices.len() as u32;
+            vertices.extend_from_slice(&s.vertices);
+
+            for tri in &s.indices {
+                indices.push([
+                    tri[0] + base_offset,
+                    tri[1] + base_offset,
+                    tri[2] + base_offset,
+                ]);
+            }
+        }
+
+        Self {
+            vertices,
+            indices,
+        }
+    }
 }
 
 /*#[derive(Debug, Clone, PartialEq)]
@@ -120,13 +421,13 @@ fn main() -> ExitCode {
         match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
             Ok(result) => {
                 println!("\nExecution completed successfully:");
-                
+
                 match result {
                     eval::Value::Surface(s) => {
                         let mesh = s.to_mesh_data();
                         let out_path = std::path::Path::new(file_path).with_extension("glb");
                         glb::export_glb(&out_path, &mesh).expect("Failed to write GLB");
-                        println!("Exported surface mesh to '{}' ({} vertices, {} triangles)", 
+                        println!("Exported surface mesh to '{}' ({} vertices, {} triangles)",
                             out_path.display(), mesh.positions.len(), mesh.indices.len() / 3);
                     }
                     other => println!("Result: {other:?}"),

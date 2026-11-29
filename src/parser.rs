@@ -40,7 +40,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             text::keyword("spline").to(Type::Spline),
             text::keyword("surface").to(Type::Surface),
             text::keyword("volume").to(Type::Volume),
-            text::keyword("placement").to(Type::Placement),
+            text::keyword("frame").to(Type::Frame),
         ));
 
         let fn_ty = text::keyword("fn")
@@ -93,18 +93,19 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             text::keyword("true").to(Expr::Bool(true)),
             text::keyword("false").to(Expr::Bool(false)),
             text::int(10)
-                .then(just('.').then(text::digits(10)))
+	            .then(just('.'))
+	            .then(text::digits(10).or_not())
                 .to_slice()
-                .map(|s: &str| Expr::Float(s.parse::<f64>().unwrap())),
+                .map(|s: &str| Expr::Float(s.parse::<f32>().unwrap())),
             text::int(10)
                 .to_slice()
                 .map(|s: &str| Expr::Integer(s.parse::<i64>().unwrap())),
         ));
 
-        let list_lit = expr
+        let list_expr = expr
             .clone()
             .padded_by(ws)
-            .separated_by(just(','))
+            .separated_by(just(',').padded_by(ws))
             .allow_trailing()
             .collect::<Vec<_>>()
             .delimited_by(just('['), just(']'))
@@ -115,7 +116,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             .then_ignore(just(':'))
             .then(expr.clone().padded_by(ws));
 
-        let tuple_lit = tuple_field
+        let tuple_expr = tuple_field
             .separated_by(just(','))
             .allow_trailing()
             .collect::<Vec<_>>()
@@ -142,20 +143,15 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             });
 
         // Put `named_arg` first so `ident :` is matched before falling back to `expr`
-        let arg = choice((named_arg, positional_arg));
+        let single_arg = choice((named_arg, positional_arg));
 
-        let call_or_var = id
-            .then(
-                arg.separated_by(just(','))
-                    .allow_trailing()
-                    .collect::<Vec<_>>()
-                    .delimited_by(just('('), just(')'))
-                    .or_not(),
-            )
-            .map(|(callee, args_opt)| match args_opt {
-                Some(args) => Expr::Call { callee, args },
-                None => Expr::Var(callee),
-            });
+        // Comma-separated list with optional trailing comma
+        let arg_list = single_arg
+            .separated_by(just(',').padded_by(ws.clone()))
+            .allow_trailing()
+            .collect::<Vec<_/*(Option<Spanned<String>>, Spanned<Expr>)*/>>();
+
+        let var = id.map(|id| Expr::Var(id));
 
         let if_expr = recursive(|if_parser| {
             text::keyword("if")
@@ -224,18 +220,60 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             .delimited_by(just('('), just(')'))
             .map(|(e, _)| e);
 
+        #[derive(Debug, Clone)]
+        enum PostfixOp<'t> {
+            Call(Vec<Arg<'t>>),
+            Field(&'t str),
+        }
+
         let atom = choice((
+	        literal,
+	        tuple_expr,
+			list_expr,
             closure,
             if_expr,
-            literal,
-            list_lit,
-            tuple_lit,
-            call_or_var,
+            var,
             parenthesized,
             block.map(|(b, _)| Expr::Block(b)),
         ))
         .map_with(|e, extra| (e, extra.span()))
         .boxed();
+
+        // Postfix operators: function call ( ... ) OR dot field access .ident
+        let call_args = arg_list.delimited_by(
+            just('(').padded_by(ws),
+            just(')').padded_by(ws),
+        );
+
+        let postfix_op = choice((
+            call_args.map(PostfixOp::Call),
+            just('.')
+                .padded_by(ws)
+                .ignore_then(id)
+                .map(PostfixOp::Field),
+        ));
+
+        // Fold chained calls and field accesses left-to-right: e.g. frame.origin.x or get_pt().x
+        let primary = atom
+            .foldl(postfix_op.repeated(), |base, op| {
+                let span = base.1; // adjust span combination as needed
+                match op {
+                    PostfixOp::Call(args) => {
+                        let call_expr = Expr::Call {
+                            callee: Box::new(base),
+                            args,
+                        };
+                        (call_expr, span)
+                    }
+                    PostfixOp::Field(field) => {
+                        let access_expr = Expr::FieldAccess {
+                            base: Box::new(base),
+                            field,
+                        };
+                        (access_expr, span)
+                    }
+                }
+            });
 
         // -------------------------------------------------------------
         // Level 1: Unary Prefix (-x, !flag)
@@ -244,25 +282,24 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
             just('-').to(UnaryOp::Neg),
             just('!').to(UnaryOp::Not),
         ))
-        .map_with(|op, extra| (op, extra.span()));
-
+        .map_with(|op, extra| (op, extra.span()))
+        .padded_by(ws);
+	
         let unary = unary_op
-            .padded_by(ws.clone())
             .repeated()
             .collect::<Vec<_>>()
-            .then(atom)
-            .map(|(ops, mut operand)| {
-                for (op, op_span) in ops.into_iter().rev() {
-                    let combined_span = SimpleSpan::from(op_span.start..operand.1.end);
-                    operand = (
+            .then(primary)
+            .map(|(ops, expr)| {
+                ops.into_iter().rfold(expr, |operand, (op, _)| {
+                    let span = operand.1; // or op_span.union(operand.1)
+                    (
                         Expr::Unary {
                             op,
                             expr: Box::new(operand),
                         },
-                        combined_span,
-                    );
-                }
-                operand
+                        span,
+                    )
+                })
             })
             .boxed();
 

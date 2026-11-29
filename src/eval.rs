@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use crate::ast::*;
+use crate::{Spline, Surface, Frame};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'t> {
@@ -19,18 +20,18 @@ pub enum Value<'t> {
 
     Bool(bool),
     Integer(i64),
-    Float(f64),
+    Float(f32),
 
-    //Spline(Rc<crate::Spline>),
-    Surface(Rc<crate::Surface>),
-    //Volume(Rc<crate::Volume>),
+    Spline(Rc<Spline>),
+    Surface(Rc<Surface>),
+    //Volume(Rc<Volume>),
 }
 
 impl Value<'_> {
-    pub fn as_float(&self) -> Result<f64, String> {
+    pub fn as_float(&self) -> Result<f32, String> {
         match self {
             Value::Float(f) => Ok(*f),
-            Value::Integer(i) => Ok(*i as f64),
+            Value::Integer(i) => Ok(*i as f32),
             other => Err(format!("Expected Float/Number, found {other:?}")),
         }
     }
@@ -48,6 +49,179 @@ impl Value<'_> {
             Value::Bool(b) => Ok(*b),
             other => Err(format!("Expected Bool, found {other:?}")),
         }
+    }
+}
+
+pub trait FromValue<'t>: Sized {
+    fn from_value(value: &Value<'t>) -> Result<Self, String>;
+}
+
+impl FromValue<'_> for f32 {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        value.as_float()
+    }
+}
+
+impl FromValue<'_> for i64 {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        value.as_int()
+    }
+}
+
+impl FromValue<'_> for usize {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        let i = value.as_int()?;
+        if i < 0 {
+            return Err(format!("Expected non-negative integer, found {i}"));
+        }
+        Ok(i as usize)
+    }
+}
+
+impl FromValue<'_> for bool {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        value.as_bool()
+    }
+}
+
+impl<'t> FromValue<'t> for Value<'t> {
+    fn from_value(value: &Value<'t>) -> Result<Self, String> {
+        Ok(value.clone())
+    }
+}
+
+impl<'t, T: FromValue<'t>> FromValue<'t> for Vec<T> {
+    fn from_value(value: &Value<'t>) -> Result<Self, String> {
+        match value {
+            Value::List(list) => list.iter().map(T::from_value).collect(),
+            other => Err(format!("Expected List, found {other:?}")),
+        }
+    }
+}
+
+impl FromValue<'_> for [f32; 3] {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        match value {
+            Value::Tuple(map) => {
+                let x = map.get("x").ok_or("Missing field 'x'")?.as_float()?;
+                let y = map.get("y").ok_or("Missing field 'y'")?.as_float()?;
+                let z = map.get("z").ok_or("Missing field 'z'")?.as_float()?;
+                Ok([x, y, z])
+            }
+            other => Err(format!("Expected {{x, y, z}} tuple, found {other:?}")),
+        }
+    }
+}
+
+impl FromValue<'_> for Frame {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        let map = match value {
+            Value::Tuple(m) => m,
+            other => return Err(format!("Expected Frame record {{ origin, tangent, normal, scale }}, found {other:?}")),
+        };
+
+        let position = map.get("position")
+            .ok_or("Frame missing 'position'".to_string())
+            .and_then(<[f32; 3]>::from_value)?;
+
+        let tangent = map.get("tangent")
+            .ok_or("Frame missing 'tangent'".to_string())
+            .and_then(<[f32; 3]>::from_value)?;
+
+        let normal = map.get("normal")
+            .ok_or("Frame missing 'normal'".to_string())
+            .and_then(<[f32; 3]>::from_value)?;
+
+        let scale = match map.get("scale") {
+            Some(Value::Float(f)) => [*f, *f, *f],
+            Some(Value::Tuple(_)) => <[f32; 3]>::from_value(map.get("scale").unwrap())?,
+            _ => [1., 1., 1.],
+        };
+
+        fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {[
+	        a[1] * b[2] - a[2] * b[1],
+	        a[2] * b[0] - a[0] * b[2],
+	        a[0] * b[1] - a[1] * b[0],
+		]}
+        Ok(Frame{position, tangent, normal, binormal: cross(tangent, normal), scale})
+    }
+}
+
+impl FromValue<'_> for std::rc::Rc<Spline> {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        match value {
+            Value::Spline(s) => Ok(s.clone()),
+            other => Err(format!("Expected Spline, found {other:?}")),
+        }
+    }
+}
+
+impl FromValue<'_> for std::rc::Rc<Surface> {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        match value {
+            Value::Surface(s) => Ok(s.clone()),
+            other => Err(format!("Expected Surface, found {other:?}")),
+        }
+    }
+}
+
+pub struct Args<'t> {
+    raw: Vec<(Option<&'t str>, Value<'t>)>,
+    consumed: Vec<bool>,
+}
+
+impl<'t> Args<'t> {
+    pub fn new(args: Vec<(Option<&'t str>, Value<'t>)>) -> Self {
+        Self { consumed: vec![false; args.len()], raw: args }
+    }
+
+    /// Fetches an argument by name or positional index.
+    pub fn get<T: FromValue<'t>>(&mut self, name: &str, pos: usize) -> Result<T, String> {
+        // 1. Try named match
+        for (i, (label, val)) in self.raw.iter().enumerate() {
+            if label.as_deref() == Some(name) {
+                self.consumed[i] = true;
+                return T::from_value(val);
+            }
+        }
+
+        // 2. Fall back to positional index (only if unlabelled)
+        if pos < self.raw.len() && !self.consumed[pos] && self.raw[pos].0.is_none() {
+            self.consumed[pos] = true;
+            return T::from_value(&self.raw[pos].1);
+        }
+
+        Err(format!("Missing required argument '{name}' (position {pos})"))
+    }
+
+    /// Fetches an optional argument with a fallback default.
+    pub fn get_or<T: FromValue<'t>>(&mut self, name: &str, pos: usize, default: T) -> Result<T, String> {
+        match self.get::<T>(name, pos) {
+            Ok(val) => Ok(val),
+            Err(_) => Ok(default),
+        }
+    }
+
+    /// Fetches an optional argument returning `Option<T>`.
+    pub fn get_opt<T: FromValue<'t>>(&mut self, name: &str, pos: usize) -> Result<Option<T>, String> {
+        match self.get::<T>(name, pos) {
+            Ok(val) => Ok(Some(val)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Verifies that no unrecognized arguments were passed.
+    pub fn check_exhausted(&self, fn_name: &str) -> Result<(), String> {
+        for (i, &consumed) in self.consumed.iter().enumerate() {
+            if !consumed {
+                let arg_desc = match &self.raw[i].0 {
+                    Some(name) => format!("named '{name}'"),
+                    None => format!("positional #{i}"),
+                };
+                return Err(format!("Unexpected argument {arg_desc} passed to '{fn_name}'"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -110,8 +284,11 @@ impl<'t> Interpreter<'t> {
 
     fn register_builtins(&mut self) {
         let builtins = [
-            "abs", "sin",
+            "abs", "sin", "cos",
+            "place",
+            "spline", "eval_frame",
             "grid_mesh",
+            "combine",
         ];
 
         for name in builtins {
@@ -119,7 +296,7 @@ impl<'t> Interpreter<'t> {
         }
 
         // Standard constants
-        self.global_env.define("pi", Value::Float(std::f64::consts::PI));
+        self.global_env.define("pi", Value::Float(std::f32::consts::PI));
     }
 
     pub fn eval_expr(&self, expr: &Expr<'t>, env: &mut Environment<'t>) -> Result<Value<'t>, String> {
@@ -200,22 +377,22 @@ impl<'t> Interpreter<'t> {
                     BinaryOp::Add => match (left, right) {
                         (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a + b)),
                         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f64 + b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a + b as f64)),
+                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 + b)),
+                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a + b as f32)),
                         (l, r) => Err(format!("Cannot add {l:?} and {r:?}")),
                     },
                     BinaryOp::Sub => match (left, right) {
                         (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a - b)),
                         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f64 - b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a - b as f64)),
+                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 - b)),
+                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a - b as f32)),
                         (l, r) => Err(format!("Cannot subtract {l:?} and {r:?}")),
                     },
                     BinaryOp::Mul => match (left, right) {
                         (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a * b)),
                         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f64 * b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a * b as f64)),
+                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 * b)),
+                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a * b as f32)),
                         (l, r) => Err(format!("Cannot multiply {l:?} and {r:?}")),
                     },
                     BinaryOp::Div => {
@@ -239,13 +416,34 @@ impl<'t> Interpreter<'t> {
                     BinaryOp::Or => Ok(Value::Bool(left.as_bool()? || right.as_bool()?)),
                     BinaryOp::Pipe => unreachable!(),
                 }
-            }
+            },
 
             Expr::Call { callee, args } => {
-                let target = self.eval_expr(&Expr::Var(callee), env)?;
+                let target = self.eval_expr(&callee.0, env)?;
                 let evaluated_args = self.eval_args(args, env)?;
                 self.invoke_callable(target, evaluated_args)
-            }
+            },
+
+            Expr::FieldAccess { base, field } => {
+                let base_val = self.eval_expr(&base.0, env)?;
+                match base_val {
+                    Value::Tuple(map) => {
+                        map.get(field)
+                            .cloned()
+                            .ok_or_else(|| {
+                                let available = map.keys().cloned().collect::<Vec<_>>().join(", ");
+                                format!(
+                                    "Field '{}' does not exist on tuple. Available fields: [{}]",
+                                    field, available
+                                )
+                            })
+                    }
+                    other => Err(format!(
+                        "Cannot access field '{}' on non-tuple value of type {:?}",
+                        field, other
+                    )),
+                }
+            },
         }
     }
 
@@ -274,7 +472,7 @@ impl<'t> Interpreter<'t> {
     fn eval_pipe(&self, lhs: Value<'t>, rhs: &Expr<'t>, env: &mut Environment<'t>) -> Result<Value<'t>, String> {
         match rhs {
             Expr::Call { callee, args } => {
-                let target = self.eval_expr(&Expr::Var(callee), env)?;
+                let target = self.eval_expr(&callee.0, env)?;
                 let mut evaluated_args = vec![(None, lhs)];
                 evaluated_args.extend(self.eval_args(args, env)?);
                 self.invoke_callable(target, evaluated_args)
@@ -324,20 +522,20 @@ impl<'t> Interpreter<'t> {
         let mut bound = vec![false; parameters.len()];
 
         // 1. Bind named arguments
-        for (label, val) in args {
-            if let Some(l) = label {
-                if let Some(idx) = parameters.iter().position(|p| &p.name == l) {
-                    env.define(l.clone(), val.clone());
+        for (id, val) in args {
+            if let Some(id) = id {
+                if let Some(idx) = parameters.iter().position(|p| &p.name == id) {
+                    env.define(id, val.clone());
                     bound[idx] = true;
                 } else {
-                    return Err(format!("Unknown named parameter '{l}'"));
+                    return Err(format!("Unknown named parameter '{id}'"));
                 }
             }
         }
 
         // 2. Bind positional arguments
-        for (label, val) in args {
-            if label.is_none() {
+        for (id, val) in args {
+            if id.is_none() {
                 while positional_idx < parameters.len() && bound[positional_idx] {
                     positional_idx += 1;
                 }
@@ -367,40 +565,62 @@ impl<'t> Interpreter<'t> {
     }
 
     fn dispatch_builtin(&self, name: &'t str, args: Vec<(Option<&'t str>, Value<'t>)>) -> Result<Value<'t>, String> {
-        match name {
-            "sin" => Ok(Value::Float(args[0].1.as_float()?.sin())),
-            "cos" => Ok(Value::Float(args[0].1.as_float()?.cos())),
-            "abs" => Ok(Value::Float(args[0].1.as_float()?.abs())),
+    	let mut args = Args::new(args);
+        let result = match name {
+            "sin" => Value::Float({let x : f32 = args.get("x", 0)?; x.sin()}),
+            "cos" => Value::Float({let x : f32 = args.get("x", 0)?; x.cos()}),
+            "abs" => Value::Float({let x : f32 = args.get("x", 0)?; x.abs()}),
+
+            "place" => Value::Surface(Rc::new(
+            	args.get::<Rc<Surface>>("model", 0)?
+             		.transformed(&args.get::<Frame>("on", 1)?.to_mat4())
+            )),
+            
+            "spline" => Value::Spline(Rc::new(Spline(args.get("points", 0)?))),
+            "eval_frame" => {
+            	let s : Rc<Spline> = args.get("spline", 0)?; 
+             	let f = s.eval_frame(args.get("t", 1)?);
+              	let to_vec3 = |p: [f32; 3]| -> Value {
+                    let mut m = HashMap::new();
+                    m.insert("x", Value::Float(p[0]));
+                    m.insert("y", Value::Float(p[1]));
+                    m.insert("z", Value::Float(p[2]));
+                    Value::Tuple(m)
+                };
+              
+                let mut frame = HashMap::new();
+                frame.insert("position", to_vec3(f.position));
+                frame.insert("tangent", to_vec3(f.tangent));
+                frame.insert("normal", to_vec3(f.normal));
+                frame.insert("scale", to_vec3(f.scale));
+                Value::Tuple(frame)
+            }
+            
+            "combine" => {
+            	let combined = Surface::combine(args.get::<Vec<Rc<Surface>>>("surfaces", 0)?.iter().map(|v| v.as_ref()));
+                println!("  Combined sub-meshes into {} vertices, {} triangles",
+                	combined.vertices.len(), combined.indices.len());
+                Value::Surface(Rc::new(combined))
+            },
+            
             "grid_mesh" => {
                 // Resolves u_samples, v_samples, and eval_point closure
-                let mut u_samples = 8;
-                let mut v_samples = 4;
-                let mut eval_point = None;
-
-                for (label, val) in args {
-                    match (label.as_deref(), val) {
-                        (Some("u_samples"), v) => u_samples = v.as_int()? as usize,
-                        (Some("v_samples"), v) => v_samples = v.as_int()? as usize,
-                        (Some("eval_point"), v) => eval_point = Some(v),
-                        (None, v) if eval_point.is_none() => eval_point = Some(v),
-                        _ => {}
-                    }
-                }
-
-                let eval_fn = eval_point.ok_or("`grid_mesh` requires 'eval_point'")?;
+                let u_samples = args.get_or("u_samples", 0, 4)?;
+                let v_samples = args.get_or("v_samples", 1, 4)?;
+                let eval_point : Value = args.get("eval_point", 2)?;
                 let mut vertices = Vec::new();
                 let mut grid_idx = vec![vec![0u32; v_samples + 1]; u_samples + 1];
 
                 let eps_sq = 1e-8;
 
                 for i in 0..=u_samples {
-                    let u = i as f64 / u_samples as f64;
-                    let mut row_anchor: Option<(u32, [f64; 3])> = None;
+                    let u = i as f32 / u_samples as f32;
+                    let mut row_anchor: Option<(u32, [f32; 3])> = None;
 
                     for j in 0..=v_samples {
-                        let v = j as f64 / v_samples as f64;
+                        let v = j as f32 / v_samples as f32;
                         let pt = self.invoke_callable(
-                            eval_fn.clone(),
+                            eval_point.clone(),
                             vec![(Some("u"), Value::Float(u)), (Some("v"), Value::Float(v))],
                         )?;
 
@@ -499,19 +719,21 @@ impl<'t> Interpreter<'t> {
                 }
 
                 println!(
-                    "  [Kernel] GridMesh generated: {} vertices, {} triangles",
+                    "  GridMesh generated: {} vertices, {} triangles",
                     vertices.len(),
                     indices.len()
                 );
-                Ok(Value::Surface(Rc::new(crate::Surface {
+                Value::Surface(Rc::new(Surface {
                     vertices,
                     indices,
-                })))
-            }
+                }))
+            },
             _ => {
-                println!("  [Kernel Builtin Call] {name}({} args)", args.len());
-                Ok(Value::Nil)
+                panic!("Undefined builtin call {name}");
+                //Value::Nil
             }
-        }
+        };
+        args.check_exhausted(name)?;
+        Ok(result)
     }
 }

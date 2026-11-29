@@ -1,3 +1,72 @@
+fn scale(surface: surface, factor: float) -> surface {
+    surface |> place(on: {
+        position: { x: 0., y: 0., z: 0. },
+        tangent:  { x: 0., y: 1., z: 0. },
+        normal:   { x: 1., y: 0., z: 0. },
+        scale:    factor
+    })
+}
+
+fn rotate_z(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+	surface |> place(on: {
+        position:{ x: 0., y: 0., z: 0. },
+        normal:  { x: c,  y: s,  z: 0. },  -- Rotated +X
+        tangent: { x: -s, y: c,  z: 0. },  -- Rotated +Y
+        scale:   1.
+    })
+}
+
+fn rotate_x(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+	surface |> place(on: {
+        position:{ x: 0., y: 0., z: 0. },
+        normal:  { x: 1., y: 0., z: 0. },  -- Invariant +X
+        tangent: { x: 0., y: c , z: s },   -- Rotated +Y
+        scale:   1.
+    })
+}
+
+-- Rotate around Y axis (angle in degrees)
+fn rotate_z(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+	surface |> place(on: {
+        position:{ x: 0., y: 0., z: 0. },
+        normal:  { x: c , y: 0., z: -s },  -- Rotated +X
+        tangent: { x: 0., y: 1., z: 0. },  -- Invariant +Y
+        scale:   1.
+    })
+}
+
+-- General Axis-Angle Rotation (Rodrigues' Formula)
+fn rotate_axis(surface: surface, axis: vec3, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+    t = 1. - c;
+
+    -- Normalize axis
+    len = sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+    u = { x: axis.x / len, y: axis.y / len, z: axis.z / len };
+
+    surface |> place(on: {
+        position:  { x: 0., y: 0., z: 0. },
+        normal:  {
+	        x: (t * u.x * u.x + c),
+	        y: (t * u.x * u.y + s * u.z),
+	        z: (t * u.x * u.z - s * u.y)
+	    },
+        tangent: {
+	        x: (t * u.x * u.y - s * u.z),
+	        y: (t * u.y * u.y + c),
+	        z: (t * u.y * u.z + s * u.x)
+    	},
+        scale:   1.
+    })
+}
+
 fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
     grid_mesh(
         u_samples,
@@ -5,12 +74,12 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
         eval_point: fn(u: float, v: float) -> vec3 {
             -- Leaf silhouette profile: parabolic envelope tapering at petiole and apex
             envelope = sin(u * pi);
-            half_span = (width * 0.5) * envelope;
+            half_span = (width * 1./2.) * envelope;
 
             -- Curvature: depressed midrib channel (v == 0) and curved lateral lobes
             v = v*2-1; -- Remap v from [0, 1] to [-1, 1]
-            lateral_arch = (1.0 - (v * v)) * 0.4;
-            midrib_groove = if abs(v) < 0.15 { -0.25 * (1.0 - (abs(v) / 0.15)) } else { 0.0 };
+            lateral_arch = (1. - (v * v)) * 0.4;
+            midrib_groove = if abs(v) < 0.15 { -0.25 * (1.0 - (abs(v) / 0.15)) } else { 0. };
 
             {
                 x: v * half_span,
@@ -22,5 +91,30 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
 }
 
 fn main() -> surface {
-    leaf(length: 22.0, width: 11.0)
+	stem = spline([
+        { x: 0.,  y: 0.,  z: 0. },
+        { x: 3.,  y: 20., z: 2. },
+        { x: -2., y: 45., z: 8. },
+        { x: 1.,  y: 70., z: 12. }
+    ]);
+    
+    leaf = leaf(length: 16., width: 8.);
+
+	combine([
+	leaf
+        |> scale(factor: 1.)
+        |> rotate_x(angle: 30. *pi/180.)
+        |> rotate_z(angle: -50. *pi/180.)
+        |> place(on: eval_frame(stem, 1/4)),
+    leaf
+        |> scale(factor: 0.85)
+        |> rotate_x(angle: 25. *pi/180.)
+        |> rotate_z(angle: 50. *pi/180.)
+        |> place(on: eval_frame(stem, 2/4)),
+    leaf
+        |> scale(factor: 0.7)
+        |> rotate_x(angle: 20. *pi/180.)
+        |> rotate_z(angle: -45. *pi/180.)
+        |> place(on: eval_frame(stem, 3/4)),
+    ])
 }

@@ -15,7 +15,7 @@ pub enum Type<'t> {
     Spline,
     Surface,
     Volume,
-    Placement,
+    Frame,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,13 +53,13 @@ pub enum UnaryOp {
 pub enum Expr<'t> {
     Bool(bool),
     Integer(i64),
-    Float(f64),
+    Float(f32),
     List(Vec<Spanned<Expr<'t>>>),
     Tuple(Vec<(&'t str, Spanned<Expr<'t>>)>),
     Var(&'t str),
     Block(Block<'t>),
     Call {
-        callee: &'t str,
+        callee: Box<Spanned<Expr<'t>>>,
         args: Vec<Arg<'t>>,
     },
     If {
@@ -80,6 +80,10 @@ pub enum Expr<'t> {
         op: BinaryOp,
         lhs: Box<Spanned<Expr<'t>>>,
         rhs: Box<Spanned<Expr<'t>>>,
+    },
+    FieldAccess {
+        base: Box<Spanned<Expr<'t>>>,
+        field: &'t str,
     },
 }
 
