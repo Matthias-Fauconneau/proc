@@ -5,8 +5,6 @@ use crate::{Spline, Surface, Frame};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'t> {
-    Nil,
-
     List(Vec<Value<'t>>),
     Tuple(HashMap<&'t str, Value<'t>>),
     Closure {
@@ -202,13 +200,13 @@ impl<'t> Args<'t> {
         }
     }
 
-    /// Fetches an optional argument returning `Option<T>`.
+    /*/// Fetches an optional argument returning `Option<T>`.
     pub fn get_opt<T: FromValue<'t>>(&mut self, name: &str, pos: usize) -> Result<Option<T>, String> {
         match self.get::<T>(name, pos) {
             Ok(val) => Ok(Some(val)),
             Err(_) => Ok(None),
         }
-    }
+    }*/
 
     /// Verifies that no unrecognized arguments were passed.
     pub fn check_exhausted(&self, fn_name: &str) -> Result<(), String> {
@@ -285,6 +283,7 @@ impl<'t> Interpreter<'t> {
     fn register_builtins(&mut self) {
         let builtins = [
             "abs", "sin", "cos",
+            "range",
             "place",
             "spline", "eval_frame",
             "grid_mesh",
@@ -329,7 +328,7 @@ impl<'t> Interpreter<'t> {
             Expr::Tuple(fields) => {
                 let mut map = HashMap::new();
                 for (key, (val_expr, _)) in fields {
-                    map.insert(key.clone(), self.eval_expr(val_expr, env)?);
+                    map.insert(*key, self.eval_expr(val_expr, env)?);
                 }
                 Ok(Value::Tuple(map))
             }
@@ -363,58 +362,67 @@ impl<'t> Interpreter<'t> {
                 }
             }
 
-            Expr::Binary { op, lhs, rhs } => {
+            Expr::Binary { op, lhs, rhs } => match op {
                 // Pipeline operator special case: lhs |> rhs(args...)
-                if *op == BinaryOp::Pipe {
+                BinaryOp::Pipe => {
                     let lhs_val = self.eval_expr(&lhs.0, env)?;
-                    return self.eval_pipe(lhs_val, &rhs.0, env);
+                    self.eval_pipe(lhs_val, &rhs.0, env)
+                },
+                BinaryOp::PipeMap => {
+                    let lhs_val = self.eval_expr(&lhs.0, env)?;
+                    let items = match lhs_val {
+                        Value::List(items) => items,
+                        other => return Err(format!("LHS of '|>>' must evaluate to a List, found {other:?}")),
+                    };
+                    Ok(Value::List(items.into_iter().map(|item| self.eval_pipe(item, &rhs.0, env)).try_collect()?))
                 }
-
-                let left = self.eval_expr(&lhs.0, env)?;
-                let right = self.eval_expr(&rhs.0, env)?;
-
-                match op {
-                    BinaryOp::Add => match (left, right) {
-                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a + b)),
-                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 + b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a + b as f32)),
-                        (l, r) => Err(format!("Cannot add {l:?} and {r:?}")),
-                    },
-                    BinaryOp::Sub => match (left, right) {
-                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a - b)),
-                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 - b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a - b as f32)),
-                        (l, r) => Err(format!("Cannot subtract {l:?} and {r:?}")),
-                    },
-                    BinaryOp::Mul => match (left, right) {
-                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a * b)),
-                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
-                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 * b)),
-                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a * b as f32)),
-                        (l, r) => Err(format!("Cannot multiply {l:?} and {r:?}")),
-                    },
-                    BinaryOp::Div => {
-                        let r = right.as_float()?;
-                        if r == 0.0 {
-                            return Err("Division by zero".to_string());
-                        }
-                        Ok(Value::Float(left.as_float()? / r))
-                    }
-                    BinaryOp::Mod => match (left, right) {
-                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a % b)),
-                        (l, r) => Err(format!("Cannot mod {l:?} and {r:?}")),
-                    },
-                    BinaryOp::Eq => Ok(Value::Bool(left == right)),
-                    BinaryOp::NotEq => Ok(Value::Bool(left != right)),
-                    BinaryOp::Lt => Ok(Value::Bool(left.as_float()? < right.as_float()?)),
-                    BinaryOp::Lte => Ok(Value::Bool(left.as_float()? <= right.as_float()?)),
-                    BinaryOp::Gt => Ok(Value::Bool(left.as_float()? > right.as_float()?)),
-                    BinaryOp::Gte => Ok(Value::Bool(left.as_float()? >= right.as_float()?)),
-                    BinaryOp::And => Ok(Value::Bool(left.as_bool()? && right.as_bool()?)),
-                    BinaryOp::Or => Ok(Value::Bool(left.as_bool()? || right.as_bool()?)),
-                    BinaryOp::Pipe => unreachable!(),
+                _ => {
+	                let left = self.eval_expr(&lhs.0, env)?;
+	                let right = self.eval_expr(&rhs.0, env)?;
+	
+	                match op {
+	                    BinaryOp::Add => match (left, right) {
+	                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a + b)),
+	                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
+	                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 + b)),
+	                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a + b as f32)),
+	                        (l, r) => Err(format!("Cannot add {l:?} and {r:?}")),
+	                    },
+	                    BinaryOp::Sub => match (left, right) {
+	                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a - b)),
+	                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
+	                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 - b)),
+	                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a - b as f32)),
+	                        (l, r) => Err(format!("Cannot subtract {l:?} and {r:?}")),
+	                    },
+	                    BinaryOp::Mul => match (left, right) {
+	                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a * b)),
+	                        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
+	                        (Value::Integer(a), Value::Float(b)) => Ok(Value::Float(a as f32 * b)),
+	                        (Value::Float(a), Value::Integer(b)) => Ok(Value::Float(a * b as f32)),
+	                        (l, r) => Err(format!("Cannot multiply {l:?} and {r:?}")),
+	                    },
+	                    BinaryOp::Div => {
+	                        let r = right.as_float()?;
+	                        if r == 0. {
+	                            return Err("Division by zero".to_string());
+	                        }
+	                        Ok(Value::Float(left.as_float()? / r))
+	                    }
+	                    BinaryOp::Mod => match (left, right) {
+	                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a % b)),
+	                        (l, r) => Err(format!("Cannot mod {l:?} and {r:?}")),
+	                    },
+	                    BinaryOp::Eq => Ok(Value::Bool(left == right)),
+	                    BinaryOp::NotEq => Ok(Value::Bool(left != right)),
+	                    BinaryOp::Lt => Ok(Value::Bool(left.as_float()? < right.as_float()?)),
+	                    BinaryOp::Lte => Ok(Value::Bool(left.as_float()? <= right.as_float()?)),
+	                    BinaryOp::Gt => Ok(Value::Bool(left.as_float()? > right.as_float()?)),
+	                    BinaryOp::Gte => Ok(Value::Bool(left.as_float()? >= right.as_float()?)),
+	                    BinaryOp::And => Ok(Value::Bool(left.as_bool()? && right.as_bool()?)),
+	                    BinaryOp::Or => Ok(Value::Bool(left.as_bool()? || right.as_bool()?)),
+	                    BinaryOp::Pipe | BinaryOp::PipeMap => unreachable!(),
+	                }
                 }
             },
 
@@ -477,11 +485,10 @@ impl<'t> Interpreter<'t> {
                 evaluated_args.extend(self.eval_args(args, env)?);
                 self.invoke_callable(target, evaluated_args)
             }
-            Expr::Var(_) => {
+            _ => {
                 let target = self.eval_expr(rhs, env)?;
                 self.invoke_callable(target, vec![(None, lhs)])
             }
-            other => Err(format!("Right-hand side of '|>' must be callable, found {other:?}")),
         }
     }
 
@@ -567,10 +574,14 @@ impl<'t> Interpreter<'t> {
     fn dispatch_builtin(&self, name: &'t str, args: Vec<(Option<&'t str>, Value<'t>)>) -> Result<Value<'t>, String> {
     	let mut args = Args::new(args);
         let result = match name {
-            "sin" => Value::Float({let x : f32 = args.get("x", 0)?; x.sin()}),
-            "cos" => Value::Float({let x : f32 = args.get("x", 0)?; x.cos()}),
-            "abs" => Value::Float({let x : f32 = args.get("x", 0)?; x.abs()}),
+            "sin" => Value::Float(args.get::<f32>("x", 0)?.sin()),
+            "cos" => Value::Float(args.get::<f32>("x", 0)?.cos()),
+            "abs" => Value::Float(args.get::<f32>("x", 0)?.abs()),
 
+            "range" => Value::List(
+            	(args.get::<i64>("start", 0)?..args.get::<i64>("end", 1)?).into_iter().map(|i| Value::Integer(i)).collect()
+            ),
+            
             "place" => Value::Surface(Rc::new(
             	args.get::<Rc<Surface>>("model", 0)?
              		.transformed(&args.get::<Frame>("on", 1)?.to_mat4())
@@ -578,8 +589,7 @@ impl<'t> Interpreter<'t> {
             
             "spline" => Value::Spline(Rc::new(Spline(args.get("points", 0)?))),
             "eval_frame" => {
-            	let s : Rc<Spline> = args.get("spline", 0)?; 
-             	let f = s.eval_frame(args.get("t", 1)?);
+            	let f = args.get::<Rc<Spline>>("spline", 0)?.eval_frame(args.get("t", 1)?);
               	let to_vec3 = |p: [f32; 3]| -> Value {
                     let mut m = HashMap::new();
                     m.insert("x", Value::Float(p[0]));
@@ -607,7 +617,7 @@ impl<'t> Interpreter<'t> {
                 // Resolves u_samples, v_samples, and eval_point closure
                 let u_samples = args.get_or("u_samples", 0, 4)?;
                 let v_samples = args.get_or("v_samples", 1, 4)?;
-                let eval_point : Value = args.get("eval_point", 2)?;
+                let eval_point = args.get::<Value>("eval_point", 2)?;
                 let mut vertices = Vec::new();
                 let mut grid_idx = vec![vec![0u32; v_samples + 1]; u_samples + 1];
 

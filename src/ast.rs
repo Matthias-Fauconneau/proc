@@ -22,6 +22,7 @@ pub enum Type<'t> {
 pub enum BinaryOp {
     // Pipeline
     Pipe,       // |>
+    PipeMap,    // |>>
 
     // Logical
     Or,         // ||

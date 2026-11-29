@@ -99,22 +99,19 @@ fn main() -> surface {
     ]);
     
     leaf = leaf(length: 16., width: 8.);
+	count = 3;
+	range(0, count)
+        |>> fn(i: int) -> surface {
+            s = i / (count - 1);
+            t = 0.15 + s * (0.95 - 0.15);
 
-	combine([
-	leaf
-        |> scale(factor: 1.)
-        |> rotate_x(angle: 30. *pi/180.)
-        |> rotate_z(angle: -50. *pi/180.)
-        |> place(on: eval_frame(stem, 1/4)),
-    leaf
-        |> scale(factor: 0.85)
-        |> rotate_x(angle: 25. *pi/180.)
-        |> rotate_z(angle: 50. *pi/180.)
-        |> place(on: eval_frame(stem, 2/4)),
-    leaf
-        |> scale(factor: 0.7)
-        |> rotate_x(angle: 20. *pi/180.)
-        |> rotate_z(angle: -45. *pi/180.)
-        |> place(on: eval_frame(stem, 3/4)),
-    ])
+            -- Sample frame, apply alternating distichous angle (180 deg) + slight twist
+            frame = eval_frame(stem, t);
+            leaf
+                |> scale(factor: 1. - s * 0.65)
+                |> rotate_x(angle: 32. * (1. - s * 0.45))
+                |> rotate_z(angle: i * 180.)
+                |> place(on: frame)
+        }
+        |> combine
 }

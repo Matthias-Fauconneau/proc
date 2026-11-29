@@ -284,7 +284,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
         ))
         .map_with(|op, extra| (op, extra.span()))
         .padded_by(ws);
-	
+
         let unary = unary_op
             .repeated()
             .collect::<Vec<_>>()
@@ -318,7 +318,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(unary)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -345,7 +345,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(product)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -373,7 +373,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(sum)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -399,7 +399,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(relational)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -421,7 +421,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(equality)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -443,7 +443,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
                 .then(logical_and)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,
@@ -456,16 +456,20 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Module<'t>, Err<Rich<'t, char>>>
         ).boxed();
 
         // -------------------------------------------------------------
-        // Level 8: Pipeline Operator (|>)
+        // Level 8: Pipeline Operators (|>, |>>)
         // -------------------------------------------------------------
+
+        let pipe_op = choice((
+            just("|>>").to(BinaryOp::PipeMap),
+            just("|>").to(BinaryOp::Pipe),
+        )).padded_by(ws);
+
         logical_or.clone().foldl(
-            just("|>")
-                .to(BinaryOp::Pipe)
-                .padded_by(ws.clone())
+            pipe_op
                 .then(logical_or)
                 .repeated(),
             |lhs, (op, rhs)| {
-                let span = SimpleSpan::from(lhs.1.start..rhs.1.end);
+                let span = lhs.1.union(rhs.1);
                 (
                     Expr::Binary {
                         op,

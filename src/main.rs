@@ -16,21 +16,6 @@ pub struct Frame {
 }
 
 impl Frame {
-	/*pub fn new(position: [f32; 3], tangent: [f32; 3], normal: [f32; 3], scale: [f32; 3]) -> Self {
-        // binormal = tangent x normal
-        let bx = tangent[1] * normal[2] - tangent[2] * normal[1];
-        let by = tangent[2] * normal[0] - tangent[0] * normal[2];
-        let bz = tangent[0] * normal[1] - tangent[1] * normal[0];
-	
-        Self {
-            position,
-            tangent,
-            normal,
-            binormal: [bx, by, bz],
-            scale,
-        }
-    }*/
-    
 	/// Derives an orthonormal reference basis given a position and tangent direction
 	pub fn from_tangent(position : [f32; 3], tangent : [f32; 3], scale : [f32; 3]) -> Self {
 	    // Reference up vector for parallel transport / rotation minimization
@@ -367,7 +352,8 @@ fn main() -> ExitCode {
     let parse_result = parser::parser().parse(source_code.as_str());
 
     if parse_result.has_errors() {
-	        for err in parse_result.errors() {
+    	println!("Parse has errors");
+	    for err in parse_result.errors() {
 	        let span = err.span().into_range();
 	        let msg = err.to_string();
 
@@ -397,46 +383,44 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    /*if let Some(module) = parse_result.into_output() {
-        println!("Successfully parsed {} function(s):\n", module.functions.len());
-        for f in &module.functions {
-            println!(
-                "  fn {}({}) -> {:?}",
-                f.name,
-                f.parameters
-                    .iter()
-                    .map(|p| format!("{}: {:?}", p.name, p.ty.0))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                f.return_type.0
-            );
-            println!("     statements: {}", f.body.0.statements.len());
-        }
-    }*/
+    let Some(module) = parse_result.into_output() else { println!("No parse output"); return ExitCode::FAILURE; };
+    
+    println!("Successfully parsed {} function(s):\n", module.functions.len());
+    for f in &module.functions {
+        println!(
+            "  fn {}({}) -> {:?}",// {{ {:?} }}",
+            f.name,
+            f.parameters
+                .iter()
+                .map(|p| format!("{}: {:?}", p.name, p.ty.0))
+                .collect::<Vec<_>>()
+                .join(", "),
+            f.return_type.0,
+            //f.body.0,
+        );
+    }
 
-    if let Some(module) = parse_result.into_output() {
-        let interpreter = eval::Interpreter::new(module);
+    let interpreter = eval::Interpreter::new(module);
 
-        // Call entry point `main()`
-        match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
-            Ok(result) => {
-                println!("\nExecution completed successfully:");
+    // Call entry point `main()`
+    match interpreter.invoke_callable(eval::Value::Function("main"), Vec::new()) {
+        Ok(result) => {
+            println!("\nExecution completed successfully:");
 
-                match result {
-                    eval::Value::Surface(s) => {
-                        let mesh = s.to_mesh_data();
-                        let out_path = std::path::Path::new(file_path).with_extension("glb");
-                        glb::export_glb(&out_path, &mesh).expect("Failed to write GLB");
-                        println!("Exported surface mesh to '{}' ({} vertices, {} triangles)",
-                            out_path.display(), mesh.positions.len(), mesh.indices.len() / 3);
-                    }
-                    other => println!("Result: {other:?}"),
+            match result {
+                eval::Value::Surface(s) => {
+                    let mesh = s.to_mesh_data();
+                    let out_path = std::path::Path::new(file_path).with_extension("glb");
+                    glb::export_glb(&out_path, &mesh).expect("Failed to write GLB");
+                    println!("Exported surface mesh to '{}' ({} vertices, {} triangles)",
+                        out_path.display(), mesh.positions.len(), mesh.indices.len() / 3);
                 }
+                other => println!("Result: {other:?}"),
             }
-            Err(err) => {
-                eprintln!("\nRuntime Execution Error: {err}");
-                return ExitCode::FAILURE;
-            }
+        }
+        Err(err) => {
+            eprintln!("\nRuntime Execution Error: {err}");
+            return ExitCode::FAILURE;
         }
     }
 
