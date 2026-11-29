@@ -106,13 +106,19 @@ impl<'t, T: FromValue<'t>> FromValue<'t> for Vec<T> {
 impl FromValue<'_> for [f32; 3] {
     fn from_value(value: &Value) -> Result<Self, String> {
         match value {
-            Value::Tuple(map) => {
+            Value::Tuple(map) if ["x","y","z"].iter().all(|k| map.contains_key(k)) => {
                 let x = map.get("x").ok_or("Missing field 'x'")?.as_float()?;
                 let y = map.get("y").ok_or("Missing field 'y'")?.as_float()?;
                 let z = map.get("z").ok_or("Missing field 'z'")?.as_float()?;
                 Ok([x, y, z])
+            },
+            Value::Tuple(map) if ["r","g","b"].iter().all(|k| map.contains_key(k)) => {
+                let x = map.get("r").ok_or("Missing field 'r'")?.as_float()?;
+                let y = map.get("g").ok_or("Missing field 'g'")?.as_float()?;
+                let z = map.get("b").ok_or("Missing field 'b'")?.as_float()?;
+                Ok([x, y, z])
             }
-            other => Err(format!("Expected {{x, y, z}} tuple, found {other:?}")),
+            other => Err(format!("Expected {{x, y, z}}|{{r, g, b}} tuple, found {other:?}")),
         }
     }
 }
@@ -383,7 +389,7 @@ impl<'t> Interpreter<'t> {
                 _ => {
 	                let left = self.eval_expr(&lhs.0, env)?;
 	                let right = self.eval_expr(&rhs.0, env)?;
-	
+
 	                match op {
 	                    BinaryOp::Add => match (left, right) {
 	                        (Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a + b)),
@@ -587,12 +593,12 @@ impl<'t> Interpreter<'t> {
             "range" => Value::List(
             	(args.get::<i64>("start", 0)?..args.get::<i64>("end", 1)?).into_iter().map(|i| Value::Integer(i)).collect()
             ),
-            
+
             "place" => Value::Surface(Rc::new(
             	args.get::<Rc<Surface>>("model", 0)?
              		.transformed(&args.get::<Frame>("on", 1)?.to_mat4())
             )),
-            
+
             "spline" => Value::Spline(Rc::new(Spline(args.get("points", 0)?))),
             "eval_frame" => {
             	let f = args.get::<Rc<Spline>>("spline", 0)?.eval_frame(args.get("t", 1)?);
@@ -603,7 +609,7 @@ impl<'t> Interpreter<'t> {
                     m.insert("z", Value::Float(p[2]));
                     Value::Tuple(m)
                 };
-              
+
                 let mut frame = HashMap::new();
                 frame.insert("position", to_vec3(f.position));
                 frame.insert("tangent", to_vec3(f.tangent));
@@ -612,7 +618,7 @@ impl<'t> Interpreter<'t> {
                 frame.insert("scale", to_vec3(f.scale));
                 Value::Tuple(frame)
             }
-            
+
             "combine" => {
             	let combined = Surface::combine(args.get::<Vec<Rc<Surface>>>("surfaces", 0)?.iter().map(|v| v.as_ref()));
                 println!("  Combined sub-meshes into {} vertices, {} triangles",
@@ -623,7 +629,7 @@ impl<'t> Interpreter<'t> {
             "rand" => {
 	            let seed = args.get_or::<u64>("seed", 0, 0);
 	            let [x, y, z] = [(1,"x"),(2,"y"),(3,"z")].map(|(i,a)| args.get_or::<i64>(a, i, 0));
-	            
+
 	            #[inline]
 	            fn hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
 	                // 64-bit primes for coordinate mixing
@@ -631,7 +637,7 @@ impl<'t> Interpreter<'t> {
 	                const P2: u64 = 0xbf58476d1ce4e5b9;
 	                const P3: u64 = 0x94d049bb133111eb;
 	                const P4: u64 = 0xbf58476d1ce4e5b9;
-	            
+
 	                let mut h = seed.wrapping_mul(P1);
 	                h ^= (x as u64).wrapping_mul(P2);
 	                h = (h ^ (h >> 30)).wrapping_mul(P3);
@@ -640,12 +646,12 @@ impl<'t> Interpreter<'t> {
 	                h ^= (z as u64).wrapping_mul(P2);
 	                h = (h ^ (h >> 31)).wrapping_mul(P3);
 	                h ^= h >> 33;
-	            
+
 	                (h >> 11) as f64 / ((1u64 << 53) as f64) // [0.0, 1.0)
 	            }
 				Value::Float(hash_coords(seed, x, y, z) as f32)
             }
-            
+
             "grid_mesh" => {
                 // Resolves u_samples, v_samples, and eval_point closure
                 let u_samples = args.get_or("u_samples", 0, 4);
@@ -669,15 +675,11 @@ impl<'t> Interpreter<'t> {
                         )?;
 
                         let p = if let Value::Tuple(map) = pt {
-                            let x = map.get("x").and_then(|v| v.as_float().ok()).unwrap();
-                            let y = map.get("y").and_then(|v| v.as_float().ok()).unwrap();
-                            let z = map.get("z").and_then(|v| v.as_float().ok()).unwrap();
-                            let r = map.get("r").and_then(|v| v.as_float().ok()).unwrap();
-                            let g = map.get("g").and_then(|v| v.as_float().ok()).unwrap();
-                            let b = map.get("b").and_then(|v| v.as_float().ok()).unwrap();
-                            ([x, y, z], [r, g, b])
+                            let position = <[f32; 3]>::from_value(map.get("position").unwrap()).unwrap();
+                            let color = <[f32; 3]>::from_value(map.get("color").unwrap()).unwrap();
+                            (position, color)
                         } else {
-                        	return Err(format!("eval_point must return {{x, y, z}}, found {pt:?}"));
+                        	return Err(format!("eval_point must return {{position: {{x, y, z}}, color: {{r, g, b}}}}, found {pt:?}"));
                         };
 
                         // Detect collapsed edges (e.g. apex tip at u=1.0 or base at u=0.0)
