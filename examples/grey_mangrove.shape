@@ -1,0 +1,326 @@
+fn cross(a: vec3, b: vec3) -> vec3 {
+    {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+-- Rotate a Frame around its local tangent axis by angle (axial twist)
+fn twist(f: {
+    position: vec3,
+    tangent: vec3,
+    normal: vec3,
+    binormal: vec3,
+    scale: float,
+}, angle: float) -> {
+    position: vec3,
+    tangent: vec3,
+    normal: vec3,
+    binormal: vec3,
+    scale: float,
+} {
+    c = cos(angle);
+    s = sin(angle);
+    normal = {
+        x: c * f.normal.x + s * f.binormal.x,
+        y: c * f.normal.y + s * f.binormal.y,
+        z: c * f.normal.z + s * f.binormal.z,
+    };
+    {
+        position: f.position,
+        tangent:  f.tangent,
+        normal:   normal,
+        binormal: cross(f.tangent, normal),
+        scale:    f.scale,
+    }
+}
+
+fn scale(surface: surface, scale: float) -> surface {
+    surface |> place(on: {
+        position: { x: 0., y: 0., z: 0. },
+        tangent:  { x: 0., y: 1., z: 0. },
+        normal:   { x: 1., y: 0., z: 0. },
+        scale:    scale
+    })
+}
+
+fn rotate_x(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+    surface |> place(on: {
+        position: { x: 0., y: 0., z: 0. },
+        normal:   { x: 1., y: 0., z: 0. },
+        tangent:  { x: 0., y: c,  z: s },
+        scale:    1.
+    })
+}
+
+fn rotate_y(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+    surface |> place(on: {
+        position: { x: 0., y: 0., z: 0. },
+        normal:   { x: c,  y: 0., z: -s },
+        tangent:  { x: 0., y: 1., z: 0. },
+        scale:    1.
+    })
+}
+
+fn rotate_z(surface: surface, angle: float) -> surface {
+    c = cos(angle);
+    s = sin(angle);
+    surface |> place(on: {
+        position: { x: 0., y: 0., z: 0. },
+        normal:   { x: c,  y: s,  z: 0. },
+        tangent:  { x: -s, y: c,  z: 0. },
+        scale:    1.
+    })
+}
+
+-- Avicennia Leaf Blade (Elliptic-lanceolate with midrib)
+fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
+    grid_mesh(
+        u_samples,
+        v_samples,
+        fn(u: float, v: float) -> vec3 {
+            envelope = sin(u * pi);
+            half_span = (width / 2.) * envelope;
+            v = v * 2. - 1.;
+            camber = (1. - (v * v)) * 0.35;
+            {
+                x: v * half_span,
+                y: u * length,
+                z: camber,
+            }
+        }
+    )
+}
+
+-- Opposite decussate pair (two leaves at 180° to each other, angled upward)
+fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 38. * pi / 180.) -> surface {
+    j_p0 = (rand(seed, depth, i, 0) * 2. - 1.) * 6. * pi / 180.;
+    j_p1 = (rand(seed, depth, i, 1) * 2. - 1.) * 6. * pi / 180.;
+    j_r0 = (rand(seed, depth, i, 2) * 2. - 1.) * 5. * pi / 180.;
+    j_r1 = (rand(seed, depth, i, 3) * 2. - 1.) * 5. * pi / 180.;
+
+    combine([
+        leaf |> rotate_x(pitch + j_p0) |> rotate_y(j_r0) |> rotate_z(0.),
+        leaf |> rotate_x(pitch + j_p1) |> rotate_y(j_r1) |> rotate_z(pi),
+    ])
+}
+
+-- Foliage cluster along branchlet
+fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> surface {
+    combine(range(0, count) |>> fn(i: int) -> surface {
+        s = i / count;
+        z_offset = i * 3.2;
+        decussate_angle = i * pi / 2. + (rand(seed, depth, i, 4) * 2. - 1.) * 8. * pi / 180.;
+        scale_f = (1. - s * 0.35) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.12);
+
+        place(
+            decussate_pair(leaf, seed, depth, i, pitch: 32. * pi / 180. + s * 10. * pi / 180.) |> scale(scale_f),
+            on: {
+                position: { x: 0., y: z_offset, z: 0. },
+                normal:   { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) },
+                tangent:  { x: 0., y: 1., z: 0. },
+                scale:    1.,
+            }
+        )
+    })
+}
+
+-- Lofted branch with basal buttress flare
+fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14, v_samples: int = 8) -> surface {
+    grid_mesh(
+        u_samples,
+        v_samples,
+        fn(u: float, v: float) -> vec3 {
+            frame = eval_frame(spline, u);
+            flare = (1. - u) * (1. - u) * 0.35;
+            r = r_tip + (r_base - r_tip) * (1. - u + flare);
+            theta = v * 2. * pi;
+            cos_th = cos(theta);
+            sin_th = sin(theta);
+            {
+                x: frame.position.x + r * (cos_th * frame.normal.x + sin_th * frame.binormal.x),
+                y: frame.position.y + r * (cos_th * frame.normal.y + sin_th * frame.binormal.y),
+                z: frame.position.z + r * (cos_th * frame.normal.z + sin_th * frame.binormal.z),
+            }
+        },
+    )
+}
+
+fn build_branch(
+    seed: int,
+    depth: int,
+    id: int,
+    length: float,
+    r_base: float,
+    r_tip: float,
+    leaf: surface
+) -> surface {
+    if depth <= 0 {
+        terminal_foliage(leaf, seed, depth, count: 3)
+    } else {
+        -- Tortuous S-curve guide spline
+        bend_x = (rand(seed, depth, id, 0) * 2. - 1.) * (length * 0.28);
+        bend_z = (rand(seed, depth, id, 1) * 2. - 1.) * (length * 0.28);
+        mid_sag = (rand(seed, depth, id, 2) * 2. - 1.) * (length * 0.12);
+
+        stem_spline = spline(points: [
+            { x: 0.,             y: 0.,             z: 0. },
+            { x: bend_x * 0.45,  y: length * 0.35,  z: bend_z * 0.30 + mid_sag },
+            { x: bend_x * 0.90,  y: length * 0.70,  z: bend_z * 0.80 - mid_sag },
+            { x: bend_x,         y: length,         z: bend_z },
+        ]);
+
+        wood_mesh = loft_branch(
+            spline: stem_spline,
+            r_base: r_base,
+            r_tip: r_tip,
+            u_samples: 14,
+            v_samples: 8,
+        );
+
+        -- Sample frames slightly deeper to guarantee clean overlap
+        f_left_raw = eval_frame(stem_spline, 0.82);
+        f_right_raw = eval_frame(stem_spline, 0.86);
+
+        -- Divergent azimuthal twist (branches emerge on opposing lateral flanks)
+        twist_l = pi / 2. + (rand(seed, depth, id, 3) * 2. - 1.) * 15. * pi / 180.;
+        twist_r = -pi / 2. + (rand(seed, depth, id, 4) * 2. - 1.) * 15. * pi / 180.;
+
+        frame_l = f_left_raw |> twist(twist_l);
+        frame_r = f_right_raw |> twist(twist_r);
+
+        -- Wide spreading pitch angles for deliquescent habit (46° to 56°)
+        pitch_l = (48. + (rand(seed, depth, id, 7) * 2. - 1.) * 8.) * pi / 180.;
+        pitch_r = (-50. + (rand(seed, depth, id, 8) * 2. - 1.) * 8.) * pi / 180.;
+
+        -- Steeper length falloff to keep crown wide rather than tall
+        scale_l = 0.60 + (rand(seed, depth, id, 5) * 2. - 1.) * 0.05;
+        scale_r = 0.58 + (rand(seed, depth, id, 6) * 2. - 1.) * 0.05;
+
+        -- Leonardo's rule: child radii properly sized to prevent uncapped rings
+        child_r_base = r_tip * 0.72;
+        child_r_tip = r_tip * 0.38;
+
+        child_l = build_branch(
+            seed,
+            depth: depth - 1,
+            id: id * 2 + 0,
+            length: length * scale_l,
+            r_base: child_r_base,
+            r_tip: child_r_tip,
+            leaf: leaf,
+        )
+        |> rotate_x(pitch_l)
+        |> place(on: frame_l);
+
+        child_r = build_branch(
+            seed,
+            depth: depth - 1,
+            id: id * 2 + 1,
+            length: length * scale_r,
+            r_base: child_r_base,
+            r_tip: child_r_tip,
+            leaf: leaf,
+        )
+        |> rotate_x(pitch_r)
+        |> place(on: frame_r);
+
+        -- Infill foliage on intermediate limbs
+        mid_foliage = if depth <= 2 {
+            f_mid = eval_frame(stem_spline, 0.55);
+            decussate_pair(leaf, seed, depth, id, pitch: 36. * pi / 180.)
+                |> scale(0.85)
+                |> place(on: f_mid)
+        } else {
+            combine([])
+        };
+
+        combine([
+            wood_mesh,
+            child_l,
+            child_r,
+            mid_foliage,
+        ])
+    }
+}
+
+fn pencil_root(height: float, radius: float) -> surface {
+    grid_mesh(
+        6,
+        6,
+        fn(u: float, v: float) -> vec3 {
+            r = if u > 0.85 {
+                radius * cos(((u - 0.85) / 0.15) * pi / 2.)
+            } else {
+                radius
+            };
+            theta = v * 2. * pi;
+            {
+                x: r * cos(theta),
+                y: u * height,
+                z: r * sin(theta),
+            }
+        },
+    )
+}
+
+fn scatter_pneumatophores(seed: int, count: int, scatter_radius: float, height: float, root_radius: float) -> surface {
+    root = pencil_root(height, radius: root_radius);
+    golden_ratio = (1. + sqrt(5.)) / 2.;
+    golden_angle = 2. * pi * (1. - 1. / golden_ratio);
+
+    combine(range(0, count) |>> fn(i: int) -> surface {
+        theta = i * golden_angle;
+        r = scatter_radius * sqrt((i + 1) / count);
+
+        cell_x = int(r * cos(theta) / 4.);
+        cell_z = int(r * sin(theta) / 4.);
+
+        jx = (rand(seed, cell_x, 0, cell_z) * 2. - 1.) * 2.5;
+        jz = (rand(seed, cell_x, 1, cell_z) * 2. - 1.) * 2.5;
+        h_scale = 0.75 + rand(seed, cell_x, 2, cell_z) * 0.55;
+
+        tilt_x = (rand(seed, cell_x, 3, cell_z) * 2. - 1.) * 6. * pi / 180.;
+        tilt_z = (rand(seed, cell_x, 4, cell_z) * 2. - 1.) * 6. * pi / 180.;
+
+        pos_x = r * cos(theta) + jx;
+        pos_z = r * sin(theta) + jz;
+
+        root
+            |> scale(h_scale)
+            |> rotate_x(tilt_x)
+            |> rotate_z(tilt_z)
+            |> place(on: {
+                position: { x: pos_x, y: 0., z: pos_z },
+                normal:   { x: 1., y: 0., z: 0. },
+                tangent:  { x: 0., y: 1., z: 0. },
+                scale:    1.,
+            })
+    })
+}
+
+fn main(seed: int) -> surface {
+    combine([
+        build_branch(
+            seed,
+            depth: 4,
+            id: 0,
+            length: 44.,
+            r_base: 6.8,
+            r_tip: 3.2,
+            leaf: leaf(length: 10., width: 4.2),
+        ),
+        scatter_pneumatophores(
+            seed,
+            count: 64,
+            scatter_radius: 85.,
+            height: 13.,
+            root_radius: 0.65,
+        ),
+    ])
+}

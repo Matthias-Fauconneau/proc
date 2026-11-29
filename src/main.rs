@@ -3,6 +3,46 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+/// Inspects a byte slice for binary characteristics.
+pub fn is_text_buffer(bytes: &[u8]) -> bool {
+    // 1. Immediate rejection: presence of null bytes
+    if bytes.contains(&0) {
+        return false;
+    }
+
+    // 2. UTF-8 validation
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(e) => {
+            // If the only error is an incomplete sequence at the very end of our chunk,
+            // it's still valid UTF-8 text cut off by buffer size.
+            if e.valid_up_to() > 0 && e.error_len().is_none() {
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// Checks if a file appears to be plain UTF-8 text by inspecting the first chunk.
+pub fn is_text_file<P: AsRef<Path>>(path: P) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let mut buffer = [0u8; 4096];
+    let bytes_read = file.read(&mut buffer)?;
+
+    // An empty file can safely be considered text
+    if bytes_read == 0 {
+        return Ok(true);
+    }
+
+    Ok(is_text_buffer(&buffer[..bytes_read]))
+}
+
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use chumsky::Parser;
 
@@ -20,21 +60,21 @@ impl Frame {
 	pub fn from_tangent(position : [f32; 3], tangent : [f32; 3], scale : [f32; 3]) -> Self {
 	    // Reference up vector for parallel transport / rotation minimization
 	    let ref_up = if tangent[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
-		
+
 	    // binormal = normalize(tangent x ref_up)
 	    let bx = tangent[1] * ref_up[2] - tangent[2] * ref_up[1];
 	    let by = tangent[2] * ref_up[0] - tangent[0] * ref_up[2];
 	    let bz = tangent[0] * ref_up[1] - tangent[1] * ref_up[0];
 	    let b_len = (bx * bx + by * by + bz * bz).sqrt().max(1e-6);
 	    let binormal = [bx / b_len, by / b_len, bz / b_len];
-		
+
 	    // normal = binormal x tangent
 	    let normal = [
 	        binormal[1] * tangent[2] - binormal[2] * tangent[1],
 	        binormal[2] * tangent[0] - binormal[0] * tangent[2],
 	        binormal[0] * tangent[1] - binormal[1] * tangent[0],
 	    ];
-		
+
 	    Self{position, tangent, normal, binormal, scale}
 	}
 
@@ -153,13 +193,13 @@ impl Spline {
             ];
             return (pos, [dir[0] / len, dir[1] / len, dir[2] / len]);
         }
-	
+
         let num_segments = n - 1;
         let t_clamped = t.clamp(0.0, 1.0);
         let scaled_t = t_clamped * (num_segments as f32);
         let seg_idx = (scaled_t.floor() as usize).min(num_segments - 1);
         let u = scaled_t - (seg_idx as f32);
-	
+
         // 4-point window with ghost-point extrapolation at endpoints
         let p1 = self.0[seg_idx];
         let p2 = self.0[seg_idx + 1];
@@ -173,7 +213,7 @@ impl Spline {
         } else {
             [2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1], 2.0 * p2[2] - p1[2]]
         };
-	
+
         // Centripetal knot intervals: dt = ||p_{i+1} - p_i||^0.5
         let dist_sq = |a: [f32; 3], b: [f32; 3]| -> f32 {
             let dx = b[0] - a[0];
@@ -181,19 +221,19 @@ impl Spline {
             let dz = b[2] - a[2];
             dx * dx + dy * dy + dz * dz
         };
-	
+
         let alpha = 0.5; // Centripetal
         let dt0 = dist_sq(p0, p1).powf(alpha * 0.5).max(1e-4);
         let dt1 = dist_sq(p1, p2).powf(alpha * 0.5).max(1e-4);
         let dt2 = dist_sq(p2, p3).powf(alpha * 0.5).max(1e-4);
-	
+
         let t0 = 0.0;
         let t1 = t0 + dt0;
         let t2 = t1 + dt1;
         let t3 = t2 + dt2;
-	
+
         let eval_t = t1 + u * dt1;
-	
+
         // Barry & Goldman pyramid evaluation for C1 centripetal curve
         let blend = |pa: [f32; 3], pb: [f32; 3], ta: f32, tb: f32, curr_t: f32| -> [f32; 3] {
             let f = (curr_t - ta) / (tb - ta);
@@ -203,16 +243,16 @@ impl Spline {
                 (1.0 - f) * pa[2] + f * pb[2],
             ]
         };
-	
+
         let a1 = blend(p0, p1, t0, t1, eval_t);
         let a2 = blend(p1, p2, t1, t2, eval_t);
         let a3 = blend(p2, p3, t2, t3, eval_t);
-	
+
         let b1 = blend(a1, a2, t0, t2, eval_t);
         let b2 = blend(a2, a3, t1, t3, eval_t);
-	
+
         let pos = blend(b1, b2, t1, t2, eval_t);
-	
+
         // Exact analytical derivative of Barry & Goldman formulation
         let da1 = [
             (p1[0] - p0[0]) / (t1 - t0),
@@ -229,28 +269,28 @@ impl Spline {
             (p3[1] - p2[1]) / (t3 - t2),
             (p3[2] - p2[2]) / (t3 - t2),
         ];
-	
+
         let db1 = [
             (a2[0] - a1[0]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[0] + ((eval_t - t0) / (t2 - t0)) * da2[0],
             (a2[1] - a1[1]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[1] + ((eval_t - t0) / (t2 - t0)) * da2[1],
             (a2[2] - a1[2]) / (t2 - t0) + (1.0 - (eval_t - t0) / (t2 - t0)) * da1[2] + ((eval_t - t0) / (t2 - t0)) * da2[2],
         ];
-	
+
         let db2 = [
             (a3[0] - a2[0]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[0] + ((eval_t - t1) / (t3 - t1)) * da3[0],
             (a3[1] - a2[1]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[1] + ((eval_t - t1) / (t3 - t1)) * da3[1],
             (a3[2] - a2[2]) / (t3 - t1) + (1.0 - (eval_t - t1) / (t3 - t1)) * da2[2] + ((eval_t - t1) / (t3 - t1)) * da3[2],
         ];
-	
+
         let d_pos = [
             (b2[0] - b1[0]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[0] + ((eval_t - t1) / (t2 - t1)) * db2[0],
             (b2[1] - b1[1]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[1] + ((eval_t - t1) / (t2 - t1)) * db2[1],
             (b2[2] - b1[2]) / (t2 - t1) + (1.0 - (eval_t - t1) / (t2 - t1)) * db1[2] + ((eval_t - t1) / (t2 - t1)) * db2[2],
         ];
-	
+
         let tan_len = (d_pos[0] * d_pos[0] + d_pos[1] * d_pos[1] + d_pos[2] * d_pos[2]).sqrt().max(1e-8);
         let tan = [d_pos[0] / tan_len, d_pos[1] / tan_len, d_pos[2] / tan_len];
-	
+
         (pos, tan)
     }
 
@@ -341,6 +381,21 @@ fn main() -> ExitCode {
         }
     };
 
+    match is_text_file(&file_path) {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!(
+                "Error: '{}' appears to be a binary file, expected UTF-8 text source.",
+                file_path
+            );
+            return ExitCode::FAILURE;
+        }
+        Err(err) => {
+            eprintln!("Error reading '{}': {}", file_path, err);
+            return ExitCode::FAILURE;
+        }
+    }
+
     let source_code = match fs::read_to_string(file_path) {
         Ok(content) => content,
         Err(err) => {
@@ -384,7 +439,7 @@ fn main() -> ExitCode {
     }
 
     let Some(module) = parse_result.into_output() else { println!("No parse output"); return ExitCode::FAILURE; };
-    
+
     println!("Successfully parsed {} function(s):\n", module.functions.len());
     for f in &module.functions {
         println!(
