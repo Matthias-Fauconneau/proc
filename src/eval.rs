@@ -483,11 +483,11 @@ impl<'t> Interpreter<'t> {
                 let target = self.eval_expr(&callee.0, env)?;
                 let mut evaluated_args = vec![(None, lhs)];
                 evaluated_args.extend(self.eval_args(args, env)?);
-                self.invoke_callable(target, evaluated_args)
+                self.invoke_callable(target, evaluated_args).map_err(|s| format!("pipe call {rhs:?}"))
             }
             _ => {
                 let target = self.eval_expr(rhs, env)?;
-                self.invoke_callable(target, vec![(None, lhs)])
+                self.invoke_callable(target, vec![(None, lhs)]).map_err(|s| format!("pipe closure {rhs:?}"))
             }
         }
     }
@@ -520,7 +520,7 @@ impl<'t> Interpreter<'t> {
 
             Value::Builtin(name) => self.dispatch_builtin(&name, args),
 
-            other => Err(format!("Value is not callable: {other:?}")),
+            other => Err(format!("Value is not callable: {other:?} {args:?}")),
         }
     }
 
