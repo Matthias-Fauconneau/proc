@@ -1,131 +1,198 @@
-pub type Spanned<T> = (T, chumsky::span::SimpleSpan);
+pub(crate) mod span;
+use std::fmt;
+pub(crate) use span::{Span, Spanned};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type<'t> {
-    List(Box<Type<'t>>),
-    Tuple(Vec<(&'t str, Type<'t>)>),
-    Function {
-        parameter_types: Vec<Type<'t>>,
-        return_type: Box<Type<'t>>,
-    },
-    Bool,
-    Integer,
-    Float,
-    Vec3,
-    Spline,
-    Surface,
-    Volume,
-    Frame,
+	List(Box<Type<'t>>),
+	Record(Vec<(&'t str, Type<'t>)>),
+	Function {
+		parameter_types: Vec<Type<'t>>,
+		return_type: Box<Type<'t>>,
+	},
+	Bool,
+	Integer,
+	Float,
+	Spline,
+	Surface,
+	//Volume,
+}
+
+impl<'t> fmt::Display for Type<'t> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Integer => write!(f, "int"),
+			Self::Float => write!(f, "float"),
+			Self::Bool => write!(f, "bool"),
+			Self::Function { .. } => write!(f, "fn"),
+			Self::List(inner) => write!(f, "[{}]", inner),
+			Self::Record(fields) => {
+				write!(f, "{{ ")?;
+				for (i, (name, ty)) in fields.iter().enumerate() {
+					if i > 0 {
+						write!(f, ", ")?;
+					}
+					write!(f, "{}: {}", name, ty)?;
+				}
+				write!(f, " }}")
+			},
+			Self::Spline => write!(f, "spline"),
+			Self::Surface => write!(f, "surface"),
+		}
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
-    // Pipeline
-    Pipe,       // |>
-    PipeMap,    // |>>
+	// Pipeline
+	Pipe,    // |>
+	PipeMap, // |>>
 
-    // Logical
-    Or,         // ||
-    And,        // &&
+	// Logical
+	Or,  // ||
+	And, // &&
 
-    // Comparison
-    Eq,         // ==
-    NotEq,      // !=
-    Lt,         // <
-    Lte,        // <=
-    Gt,         // >
-    Gte,        // >=
+	// Comparison
+	Eq,    // ==
+	NotEq, // !=
+	Lt,    // <
+	Lte,   // <=
+	Gt,    // >
+	Gte,   // >=
 
-    // Arithmetic
-    Add,        // +
-    Sub,        // -
-    Mul,        // *
-    Div,        // /
-    Mod,        // %
+	// Arithmetic
+	Add, // +
+	Sub, // -
+	Mul, // *
+	Div, // /
+	Mod, // %
+}
+
+impl BinaryOp {
+	/// Returns the canonical source token representation of the operator.
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Add => "+",
+			Self::Sub => "-",
+			Self::Mul => "*",
+			Self::Div => "/",
+			Self::Mod => "%",
+			Self::Lt => "<",
+			Self::Lte => "<=",
+			Self::Gt => ">",
+			Self::Gte => ">=",
+			Self::Eq => "==",
+			Self::NotEq => "!=",
+			Self::And => "&&",
+			Self::Or => "||",
+			Self::Pipe => "|>",
+			Self::PipeMap => "|>>",
+		}
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOp {
-    Neg,        // -
-    Not,        // !
+	Neg, // -
+	Not, // !
+}
+
+impl UnaryOp {
+	pub const fn as_str(&self) -> &'static str {
+		match self {
+			Self::Neg => "-",
+			Self::Not => "!",
+		}
+	}
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr<'t> {
-    Bool(bool),
-    Integer(i64),
-    Float(f32),
-    List(Vec<Spanned<Expr<'t>>>),
-    Tuple(Vec<(&'t str, Spanned<Expr<'t>>)>),
-    Var(&'t str),
-    Block(Block<'t>),
-    Call {
-        callee: Box<Spanned<Expr<'t>>>,
-        args: Vec<Arg<'t>>,
-    },
-    If {
-        cond: Box<Spanned<Expr<'t>>>,
-        then_branch: Spanned<Block<'t>>,
-        else_branch: Spanned<Block<'t>>,
-    },
-    Closure {
-        parameters: Vec<Parameter<'t>>,
-        return_type: Option<Spanned<Type<'t>>>,
-        body: Spanned<Block<'t>>,
-    },
-    Unary {
-        op: UnaryOp,
-        expr: Box<Spanned<Expr<'t>>>,
-    },
-    Binary {
-        op: BinaryOp,
-        lhs: Box<Spanned<Expr<'t>>>,
-        rhs: Box<Spanned<Expr<'t>>>,
-    },
-    FieldAccess {
-        base: Box<Spanned<Expr<'t>>>,
-        field: &'t str,
-    },
+	Bool(bool),
+	Integer(i64),
+	Float(f32),
+	List(Vec<Spanned<Expr<'t>>>),
+	Record(Vec<(&'t str, Spanned<Expr<'t>>)>),
+	Ident(&'t str),
+	Block(Block<'t>),
+	Call {
+		callee: Box<Spanned<Expr<'t>>>,
+		args: Vec<CallArg<'t>>,
+	},
+	If {
+		cond: Box<Spanned<Expr<'t>>>,
+		then_branch: Spanned<Block<'t>>,
+		else_branch: Spanned<Block<'t>>,
+	},
+	Closure {
+		parameters: Vec<Parameter<'t>>,
+		return_type: Option<Spanned<Type<'t>>>,
+		body: Box<Spanned<Expr<'t>>>,
+	},
+	Unary {
+		op: UnaryOp,
+		operand: Box<Spanned<Expr<'t>>>,
+	},
+	Binary {
+		op: BinaryOp,
+		lhs: Box<Spanned<Expr<'t>>>,
+		rhs: Box<Spanned<Expr<'t>>>,
+	},
+	FieldAccess {
+		base: Box<Spanned<Expr<'t>>>,
+		field: Spanned<&'t str>,
+	},
+	Index {
+		base: Box<Spanned<Expr<'t>>>,
+		index: Box<Spanned<Expr<'t>>>,
+	},
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Arg<'t> {
-    pub name: Option<&'t str>,
-    pub value: Spanned<Expr<'t>>,
+pub struct CallArg<'t> {
+	pub name: Option<&'t str>,
+	pub value: Spanned<Expr<'t>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement<'t> {
-    Binding {
-        name: &'t str,
-        value: Spanned<Expr<'t>>,
-    },
-    Expr(Spanned<Expr<'t>>),
+	Binding { name: &'t str, value: Spanned<Expr<'t>> },
+	Expr(Spanned<Expr<'t>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block<'t> {
-    pub statements: Vec<Statement<'t>>,
-    pub result: Box<Spanned<Expr<'t>>>,
+	pub statements: Vec<Statement<'t>>,
+	pub tail_expression: Box<Spanned<Expr<'t>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parameter<'t> {
-    pub name: &'t str,
-    pub ty: Spanned<Type<'t>>,
-    pub default: Option<Spanned<Expr<'t>>>,
+	pub name: &'t str,
+	pub ty: Spanned<Type<'t>>,
+	pub default: Option<Spanned<Expr<'t>>>,
 }
 
-#[derive(Debug)]
-pub struct Function<'t> {
-    pub name: &'t str,
-    pub parameters: Vec<Parameter<'t>>,
-    pub return_type: Spanned<Type<'t>>,
-    pub body: Spanned<Block<'t>>,
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item<'t> {
+	/// Top-level constant: `const WIDTH = 45.0;`
+	Const {
+		name: Spanned<&'t str>,
+		ty: Option<Spanned<Type<'t>>>,
+		value: Spanned<Expr<'t>>,
+	},
+
+	/// Top-level function: `fn bracket(width, thickness = 2.0) = ...`
+	Function {
+		name: Spanned<&'t str>,
+		parameters: Vec<Parameter<'t>>,
+		return_type: Option<Spanned<Type<'t>>>,
+		body: Spanned<Expr<'t>>,
+	},
 }
 
-#[derive(Debug)]
-pub struct Module<'t> {
-    pub functions: Vec<Function<'t>>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program<'t> {
+	pub items: Vec<Spanned<Item<'t>>>,
+	pub span: Span,
 }
-	

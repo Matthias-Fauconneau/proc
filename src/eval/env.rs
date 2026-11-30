@@ -1,0 +1,139 @@
+use std::{cell::RefCell, rc::Rc, collections::HashMap};
+use super::{
+	ast::{Item, Program, span::Span},
+	error::{Result, EvalError},
+	Value,
+	call::invoke_callable,
+};
+
+/// An individual lexical scope level storing local bindings.
+#[derive(Debug, Default)]
+pub struct Scope<'t> {
+	pub bindings: HashMap<&'t str, Value<'t>>,
+	pub parent: Option<Rc<RefCell<Scope<'t>>>>,
+}
+
+impl<'t> Scope<'t> {
+	pub fn new() -> Self {
+		Self {
+			bindings: HashMap::new(),
+			parent: None,
+		}
+	}
+
+	pub fn with_parent(parent: Rc<RefCell<Scope<'t>>>) -> Self {
+		Self {
+			bindings: HashMap::new(),
+			parent: Some(parent),
+		}
+	}
+}
+
+/// The runtime environment holding the active lexical scope pointer.
+#[derive(Clone, Debug)]
+pub struct Environment<'t> {
+	pub current: Rc<RefCell<Scope<'t>>>,
+}
+
+impl<'t> Environment<'t> {
+	/// Creates a fresh root environment (global scope).
+	pub fn new_root() -> Self {
+		Self {
+			current: Rc::new(RefCell::new(Scope::new())),
+		}
+	}
+
+	/// Spawns a child lexical environment referencing `self` as the parent.
+	///
+	/// Ideal for function bodies, closures, and block scopes. Dropping the
+	/// returned `Environment` cleanly exits the scope.
+	pub fn enter_scope(&self) -> Self {
+		Self {
+			current: Rc::new(RefCell::new(Scope::with_parent(Rc::clone(&self.current)))),
+		}
+	}
+
+	/// Defines or shadows a variable binding in the current innermost scope.
+	pub fn define(&mut self, name: &'t str, value: Value<'t>) { self.current.borrow_mut().bindings.insert(name, value); }
+
+	/// Looks up a variable by walking upward through parent scopes.
+	pub fn get(&self, name: &str) -> Option<Value<'t>> {
+		let mut curr = Some(Rc::clone(&self.current));
+
+		while let Some(scope_rc) = curr {
+			let scope = scope_rc.borrow();
+			if let Some(val) = scope.bindings.get(name) {
+				return Some(val.clone());
+			}
+			curr = scope.parent.as_ref().map(Rc::clone);
+		}
+
+		None
+	}
+
+	/// Collects all currently accessible identifiers across all visible scopes.
+	pub fn visible_names(&self) -> Vec<&'t str> {
+		let mut names = Vec::new();
+		let mut curr = Some(Rc::clone(&self.current));
+
+		while let Some(scope_rc) = curr {
+			let scope = scope_rc.borrow();
+			for key in scope.bindings.keys() {
+				let name = *key;
+				if !names.contains(&name) {
+					names.push(name);
+				}
+			}
+			curr = scope.parent.as_ref().map(Rc::clone);
+		}
+
+		names
+	}
+
+	/// Looks up a variable, returning a rich `UnboundVariable` error with
+	/// Levenshtein typo suggestion if the symbol does not exist.
+	pub fn lookup(&self, name: &'t str, span: Span) -> Result<'t> {
+		if let Some(val) = self.get(name) {
+			return Ok(val);
+		}
+
+		let available = self.visible_names();
+		let similar = super::error::find_similar(name, &available);
+
+		Err(EvalError::UnboundVariable { name, available, similar, span })
+	}
+
+	/// Loads top-level declarations (functions, constants) into the root scope.
+	pub fn load_program(&mut self, program: &'t Program<'t>) -> Result<'t, ()> {
+		for item in &program.items {
+			match &item.node {
+				Item::Const { name, value, .. } => {
+					let evaluated = self.eval_expr(value)?;
+					self.define(name.node, evaluated);
+				},
+				Item::Function {
+					name,
+					parameters,
+					return_type,
+					body,
+				} => {
+					let func_val = Value::Function {
+						name: Some(name.node),
+						parameters: parameters.clone(),
+						return_type: return_type.clone(),
+						body: Rc::new(body.clone()),
+						captured_env: self.clone(), // Snapshot lexical environment
+					};
+					self.define(name.node, func_val);
+				},
+			}
+		}
+		Ok(())
+	}
+
+	/// Invokes a zero-argument top-level entry point function by name (e.g., "main").
+	pub fn invoke_entry(&mut self, entry_name: &'t str, span: Span) -> Result<'t> {
+		let callee = self.lookup(entry_name, span)?.clone();
+		invoke_callable(&callee, &[], span)
+	}
+}

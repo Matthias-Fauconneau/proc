@@ -78,8 +78,16 @@ fn rotate_z(surface: surface, angle: float) -> surface {
     })
 }
 
--- Avicennia Leaf Blade (Elliptic-lanceolate with midrib and camber)
-fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> surface {
+fn rand_range(min : float, max: float, seed: int, x: int, y: int, z: int) -> float {
+	min + (max-min) * rand(seed, x, y, z)
+}
+
+fn jitter_angle(half_spread_degrees: float, seed: int, x: int, y: int, z: int) -> float {
+	(degrees / 180 * pi) * (rand(seed, depth, i, 0) * 2. - 1.)
+}
+
+-- Avicennia Leaf Blade with pale midrib highlight
+fn leaf(length: float, width: float, u_samples: int = 10, v_samples: int = 6) -> surface {
     grid_mesh(
         u_samples,
         v_samples,
@@ -89,44 +97,40 @@ fn leaf(length: float, width: float, u_samples: int = 8, v_samples: int = 4) -> 
             v = v * 2. - 1.;
             camber = (1. - (v * v)) * 0.45;
             {
-	            position: {
-	                x: v * half_span,
-	                y: u * length,
-	                z: camber,
-	            },
-				color: {
-					r: 0,
-					g: 1,
-					b: 0,
-				},
-			}
+                position: {
+                    x: v * half_span,
+                    y: u * length,
+                    z: camber,
+                },
+                color: {
+                    r: 0.12 + midrib * 0.14,
+                    g: 0.42 + midrib * 0.12,
+                    b: 0.14 + midrib * 0.04,
+                },
+            }
         }
     )
 }
 
--- Opposite decussate pair (two leaves at 180° to each other, angled upward)
+-- Opposite decussate pair with slight pitch and roll jitter
 fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 38. * pi / 180.) -> surface {
-    j_p0 = (rand(seed, depth, i, 0) * 2. - 1.) * 6. * pi / 180.;
-    j_p1 = (rand(seed, depth, i, 1) * 2. - 1.) * 6. * pi / 180.;
-    j_r0 = (rand(seed, depth, i, 2) * 2. - 1.) * 6. * pi / 180.;
-    j_r1 = (rand(seed, depth, i, 3) * 2. - 1.) * 6. * pi / 180.;
-
+    j = range(0, 4) |>> fn(j:int) -> float { jitter_angle(half_spread_degrees: 6., seed, depth, i, j) };
     combine([
-        leaf |> rotate_x(pitch + j_p0) |> rotate_y(j_r0) |> rotate_z(0.),
-        leaf |> rotate_x(pitch + j_p1) |> rotate_y(j_r1) |> rotate_z(pi),
+        leaf |> rotate_x(pitch + j[0]) |> rotate_y(j[1]) |> rotate_z(0.),
+        leaf |> rotate_x(pitch + j[2]) |> rotate_y(j[3]) |> rotate_z(pi),
     ])
 }
 
--- Foliage cluster along branchlet
-fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> surface {
+-- Terminal cluster at branchlet apex
+fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 4) -> surface {
     combine(range(0, count) |>> fn(i: int) -> surface {
         s = i / count;
-        z_offset = i * 4.2;
+        z_offset = i * 3.8;
         decussate_angle = i * pi / 2. + (rand(seed, depth, i, 4) * 2. - 1.) * 10. * pi / 180.;
-        scale_f = (1. - s * 0.30) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.15);
+        scale_f = (1. - s * 0.28) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.14);
 
         place(
-            decussate_pair(leaf, seed, depth, i, pitch: 30. * pi / 180. + s * 12. * pi / 180.) |> scale(scale_f),
+            decussate_pair(leaf, seed, depth, i, pitch: 28. * pi / 180. + s * 14. * pi / 180.) |> scale(scale_f),
             on: {
                 position: { x: 0., y: z_offset, z: 0. },
                 normal:   { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) },
@@ -137,18 +141,22 @@ fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 3) -> sur
     })
 }
 
--- Lofted branch with basal flare
-fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14, v_samples: int = 8) -> surface {
+-- Lofted branch with depth-dependent tessellation and grey bark tone
+fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 16, v_samples: int = 12) -> surface {
     grid_mesh(
         u_samples,
         v_samples,
         fn(u: float, v: float) -> {position: vec3, color: vec3} {
             frame = eval_frame(spline, u);
-            flare = (1. - u) * (1. - u) * 0.35;
+            flare = (1. - u) * (1. - u) * 0.40;
             r = r_tip + (r_base - r_tip) * (1. - u + flare);
             theta = v * 2. * pi;
             cos_th = cos(theta);
             sin_th = sin(theta);
+
+            -- Subtle bark lightness gradient from pale weathered base to greener twig tip
+            tone = 0.52 - u * 0.08;
+
             {
                 position: {
                     x: frame.position.x + r * (cos_th * frame.normal.x + sin_th * frame.binormal.x),
@@ -156,9 +164,9 @@ fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 14,
                     z: frame.position.z + r * (cos_th * frame.normal.z + sin_th * frame.binormal.z),
                 },
                 color: {
-                    r: 0.45,
-                    g: 0.42,
-                    b: 0.38,
+                    r: tone,
+                    g: tone * 0.96,
+                    b: tone * 0.90,
                 },
             }
         },
@@ -178,44 +186,42 @@ fn build_branch(
     if depth <= 0 {
         terminal_foliage(leaf, seed, depth, count: 4)
     } else {
-        -- Gnarled S-curve spine terminating exactly at the fork apex (u = 1.0)
-        bend_x = (rand(seed, depth, id, 0) * 2. - 1.) * (length * 0.30);
-        bend_z = (rand(seed, depth, id, 1) * 2. - 1.) * (length * 0.30);
-        mid_sag = (rand(seed, depth, id, 2) * 2. - 1.) * (length * 0.14);
+        bend_x = (rand(seed, depth, id, 0) * 2. - 1.) * (length * 0.32);
+        bend_z = (rand(seed, depth, id, 1) * 2. - 1.) * (length * 0.32);
+        mid_sag = (rand(seed, depth, id, 2) * 2. - 1.) * (length * 0.12);
 
         stem_spline = spline(points: [
             { x: 0.,             y: 0.,             z: 0. },
-            { x: bend_x * 0.45,  y: length * 0.35,  z: bend_z * 0.30 + mid_sag },
-            { x: bend_x * 0.85,  y: length * 0.70,  z: bend_z * 0.75 - mid_sag },
+            { x: bend_x * 0.40,  y: length * 0.35,  z: bend_z * 0.30 + mid_sag },
+            { x: bend_x * 0.85,  y: length * 0.70,  z: bend_z * 0.80 - mid_sag },
             { x: bend_x,         y: length,         z: bend_z },
         ]);
+
+        -- Dynamic resolution: 20 radial cuts on main trunk, scaling down to 8 on thin twigs
+        v_res = if depth >= 4 { 20 } else if depth == 3 { 14 } else { 8 };
 
         wood_mesh = loft_branch(
             spline: stem_spline,
             r_base: r_base,
             r_tip: r_tip,
-            u_samples: 14,
-            v_samples: 8,
+            u_samples: 16,
+            v_samples: v_res,
         );
 
-        -- Attach directly to the apex frame to eliminate the uncapped shelf
         apex_frame = eval_frame(stem_spline, 0.98);
 
-        -- Primary limbs fork in a 3-way spreading whorl (120° apart); higher twigs fork in pairs (180°)
         fork_count = if depth >= 3 { 3 } else { 2 };
-        
-        -- Leonardo's rule sizing: sum(r_child^2) ≈ r_tip^2
         child_r_base = r_tip * (if fork_count == 3 { 0.55 } else { 0.68 });
-        child_r_tip  = child_r_base * 0.45;
-        child_len    = length * (if depth >= 3 { 0.68 } else { 0.60 });
+        child_r_tip  = child_r_base * 0.44;
+        child_len    = length * (if depth >= 3 { 0.70 } else { 0.62 });
 
         child_branches = combine(range(0, fork_count) |>> fn(k: int) -> surface {
             azimuth_base = k * (2. * pi / fork_count);
-            azimuth_jitter = (rand(seed, depth, id * 4 + k, 3) * 2. - 1.) * 16. * pi / 180.;
+            azimuth_jitter = (rand(seed, depth, id * 4 + k, 3) * 2. - 1.) * 18. * pi / 180.;
             azimuth = azimuth_base + azimuth_jitter;
 
-            -- Broad spreading pitch: 52° to 64° for open canopy
-            pitch = (54. + (rand(seed, depth, id * 4 + k, 4) * 2. - 1.) * 8.) * pi / 180.;
+            -- Spreading canopy pitch: 56° to 68° for an umbrella habit
+            pitch = (58. + (rand(seed, depth, id * 4 + k, 4) * 2. - 1.) * 10.) * pi / 180.;
 
             child_frame = apex_frame |> twist(azimuth);
 
@@ -232,11 +238,11 @@ fn build_branch(
             |> place(on: child_frame)
         });
 
-        -- Infill decussate foliage along secondary and tertiary limbs
+        -- Mid-limb foliage to fill internal crown volume
         intermediate_foliage = if depth <= 2 {
-            f_mid = eval_frame(stem_spline, 0.60);
-            decussate_pair(leaf, seed, depth, id, pitch: 36. * pi / 180.)
-                |> scale(1.1)
+            f_mid = eval_frame(stem_spline, 0.55);
+            decussate_pair(leaf, seed, depth, id, pitch: 34. * pi / 180.)
+                |> scale(1.15)
                 |> place(on: f_mid)
         } else {
             combine([])
@@ -250,10 +256,34 @@ fn build_branch(
     }
 }
 
+-- Horizontal surface cable roots radiating from trunk base into mud
+fn cable_roots(seed: int, count: int, r_trunk: float) -> surface {
+    combine(range(0, count) |>> fn(i: int) -> surface {
+        theta = i * (2. * pi / count) + (rand(seed, i, 0, 0) * 2. - 1.) * 18. * pi / 180.;
+        dir_x = cos(theta);
+        dir_z = sin(theta);
+        len = 16. + (rand(seed, i, 1, 0) * 2. - 1.) * 4.;
+
+        root_spline = spline(points: [
+            { x: dir_x * (r_trunk * 0.7), y: 1.2, z: dir_z * (r_trunk * 0.7) },
+            { x: dir_x * (len * 0.4),      y: 0.3, z: dir_z * (len * 0.4) },
+            { x: dir_x * len,              y: 0.0, z: dir_z * len },
+        ]);
+
+        loft_branch(
+            spline: root_spline,
+            r_base: 2.2,
+            r_tip: 0.4,
+            u_samples: 8,
+            v_samples: 8,
+        )
+    })
+}
+
 fn pencil_root(height: float, radius: float) -> surface {
     grid_mesh(
-        6,
-        6,
+        8,
+        8,
         fn(u: float, v: float) -> {position: vec3, color: vec3} {
             r = if u > 0.85 {
                 radius * cos(((u - 0.85) / 0.15) * pi / 2.)
@@ -261,6 +291,10 @@ fn pencil_root(height: float, radius: float) -> surface {
                 radius
             };
             theta = v * 2. * pi;
+
+            -- Muddy silt gradient: darker wet base, lighter grey weathered tip
+            base_col = 0.34 + u * 0.14;
+
             {
                 position: {
                     x: r * cos(theta),
@@ -268,9 +302,9 @@ fn pencil_root(height: float, radius: float) -> surface {
                     z: r * sin(theta),
                 },
                 color: {
-                    r: 0.38,
-                    g: 0.35,
-                    b: 0.28,
+                    r: base_col * 0.95,
+                    g: base_col * 0.90,
+                    b: base_col * 0.82,
                 },
             }
         },
@@ -313,15 +347,22 @@ fn scatter_pneumatophores(seed: int, count: int, scatter_radius: float, height: 
 }
 
 fn main(seed: int) -> surface {
+    trunk_r_base = 7.4;
+
     combine([
         build_branch(
             seed,
             depth: 4,
             id: 0,
             length: 46.,
-            r_base: 7.2,
+            r_base: trunk_r_base,
             r_tip: 3.8,
             leaf: leaf(length: 16., width: 6.8),
+        ),
+        cable_roots(
+            seed,
+            count: 5,
+            r_trunk: trunk_r_base,
         ),
         scatter_pneumatophores(
             seed,
