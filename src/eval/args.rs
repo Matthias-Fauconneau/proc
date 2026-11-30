@@ -80,7 +80,7 @@ impl<'t> FromValue<'t> for [f32; 3] {
 				Ok([extract(vec, "r", span)?, extract(vec, "g", span)?, extract(vec, "b", span)?])
 			},
 			other => Err(EvalError::TypeMismatch {
-				expected: "tuple {{x, y, z}}|{{r, g, b}}",
+				expected: "either vec3 or color",
 				found: other.type_name(),
 				span,
 			}),

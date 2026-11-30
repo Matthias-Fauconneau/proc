@@ -170,7 +170,7 @@ pub fn invoke_callable<'t>(
 
 			// 2. Validate return type contract if specified
 			if let Some(expected_type) = return_type {
-				if !return_value.matches_type(&expected_type.node) {
+				if !return_value.matches_type(&expected_type.node, &captured_env.type_registry.borrow(), call_span)? {
 					return Err(EvalError::ReturnTypeMismatch {
 						function_name: func_label,
 						expected: expected_type.node.to_string(),

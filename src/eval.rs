@@ -4,6 +4,7 @@ pub(crate) mod args;
 pub(crate) mod value;
 pub(crate) mod env;
 pub(crate) mod builtins;
+pub(crate) mod types;
 pub use std::collections::HashMap;
 use std::rc::Rc;
 use crate::ast::{self, *};
@@ -14,6 +15,7 @@ pub(crate) use env::Environment;
 pub(crate) use args::{FromValue, extract};
 pub(crate) use call::{EvaluatedArg, invoke_callable};
 pub(crate) use super::{Spline, Surface}; // for Value
+pub(crate) use types::TypeRegistry;
 
 impl<'t> Environment<'t> {
 	pub fn eval_expr(&mut self, Spanned { node, span }: &Spanned<Expr<'t>>) -> Result<'t> {
@@ -243,11 +245,10 @@ impl<'t> Environment<'t> {
 	}
 
 	fn eval_pipe(&mut self, lhs: &Spanned<Expr<'t>>, rhs: &Spanned<Expr<'t>>, span: Span) -> Result<'t> {
-		let lhs_value = self.eval_expr(lhs)?;
 		match &rhs.node {
 			Expr::Call { callee, args } => {
 				let callee = self.eval_expr(&callee)?;
-				invoke_callable(&callee, &self.eval_args(&args)?, span)
+				invoke_callable(&callee, &self.eval_args(&[&[CallArg{name:None,value:lhs.clone()}],&args as &[_]].concat())?, span)
 			},
 			_ => {
 				let callee = self.eval_expr(rhs)?;
@@ -255,7 +256,7 @@ impl<'t> Environment<'t> {
 					&callee,
 					&vec![EvaluatedArg {
 						name: None,
-						value: lhs_value,
+						value: self.eval_expr(lhs)?,
 						span: lhs.span,
 					}],
 					span,

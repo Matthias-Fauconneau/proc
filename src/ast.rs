@@ -4,8 +4,8 @@ pub(crate) use span::{Span, Spanned};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type<'t> {
-	List(Box<Type<'t>>),
-	Record(Vec<(&'t str, Type<'t>)>),
+	List(Box<Spanned<Type<'t>>>),
+	Record(Vec<(&'t str, Spanned<Type<'t>>)>),
 	Function {
 		parameter_types: Vec<Type<'t>>,
 		return_type: Box<Type<'t>>,
@@ -16,28 +16,32 @@ pub enum Type<'t> {
 	Spline,
 	Surface,
 	//Volume,
+	/// Unresolved or resolved alias identifier: e.g. `Vec3`
+    Named(&'t str),
 }
 
 impl<'t> fmt::Display for Type<'t> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		use Type::*;
 		match self {
-			Self::Integer => write!(f, "int"),
-			Self::Float => write!(f, "float"),
-			Self::Bool => write!(f, "bool"),
-			Self::Function { .. } => write!(f, "fn"),
-			Self::List(inner) => write!(f, "[{}]", inner),
-			Self::Record(fields) => {
+			Integer => write!(f, "int"),
+			Float => write!(f, "float"),
+			Bool => write!(f, "bool"),
+			Function { .. } => write!(f, "fn"),
+			List(Spanned{node, .. }) => write!(f, "[{}]", node),
+			Record(fields) => {
 				write!(f, "{{ ")?;
 				for (i, (name, ty)) in fields.iter().enumerate() {
 					if i > 0 {
 						write!(f, ", ")?;
 					}
-					write!(f, "{}: {}", name, ty)?;
+					write!(f, "{}: {}", name, ty.node)?;
 				}
 				write!(f, " }}")
 			},
-			Self::Spline => write!(f, "spline"),
-			Self::Surface => write!(f, "surface"),
+			Named(name) => write!(f, "{name}"),
+			Spline => write!(f, "spline"),
+			Surface => write!(f, "surface"),
 		}
 	}
 }
@@ -175,15 +179,16 @@ pub struct Parameter<'t> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item<'t> {
-	/// Top-level constant: `const WIDTH = 45.0;`
-	Const {
+	TypeAlias {
+        name: Spanned<&'t str>,
+        target: Spanned<Type<'t>>,
+    },
+	Binding {
 		name: Spanned<&'t str>,
 		ty: Option<Spanned<Type<'t>>>,
 		value: Spanned<Expr<'t>>,
 	},
-
-	/// Top-level function: `fn bracket(width, thickness = 2.0) = ...`
-	Function {
+	FunctionDef {
 		name: Spanned<&'t str>,
 		parameters: Vec<Parameter<'t>>,
 		return_type: Option<Spanned<Type<'t>>>,

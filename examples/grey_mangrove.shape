@@ -1,25 +1,23 @@
-fn cross(a: vec3, b: vec3) -> vec3 {
-    {
-        x: a.y * b.z - a.z * b.y,
-        y: a.z * b.x - a.x * b.z,
-        z: a.x * b.y - a.y * b.x,
-    }
+let pi = 3.14159265358979323846264338327950288;
+type vec3 = { x: float, y: float, z: float };
+type color = { r: float, g: float, b: float };
+type vertex = {position: vec3, color: color};
+type Frame = {
+    position: vec3,
+    tangent: vec3,
+    normal: vec3,
+    binormal: vec3,
+    scale: float,
+};
+
+fn cross(a: vec3, b: vec3) = {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
 }
 
 -- Rotate a Frame around its local tangent axis by angle (axial twist)
-fn twist(f: {
-    position: vec3,
-    tangent: vec3,
-    normal: vec3,
-    binormal: vec3,
-    scale: float,
-}, angle: float) -> {
-    position: vec3,
-    tangent: vec3,
-    normal: vec3,
-    binormal: vec3,
-    scale: float,
-} {
+fn twist(f: Frame, angle: float) { //-> Frame 
     c = cos(angle);
     s = sin(angle);
     normal = {
@@ -36,11 +34,12 @@ fn twist(f: {
     }
 }
 
-fn scale(surface: surface, scale: float) -> surface {
+fn scale(surface: surface, scale: vec3) -> surface {
     surface |> place(on: {
         position: { x: 0., y: 0., z: 0. },
         tangent:  { x: 0., y: 1., z: 0. },
         normal:   { x: 1., y: 0., z: 0. },
+        binormal: { x: 0., y: 0., z: -1. },
         scale:    scale
     })
 }
@@ -48,33 +47,42 @@ fn scale(surface: surface, scale: float) -> surface {
 fn rotate_x(surface: surface, angle: float) -> surface {
     c = cos(angle);
     s = sin(angle);
+    tangent = { x: 0., y: c,  z: s };
+    normal = { x: 1., y: 0., z: 0. };
     surface |> place(on: {
         position: { x: 0., y: 0., z: 0. },
-        normal:   { x: 1., y: 0., z: 0. },
-        tangent:  { x: 0., y: c,  z: s },
-        scale:    1.
+        tangent:  tangent,
+        normal:   normal,
+        binormal: cross(tangent, normal),
+        scale:    { x: 1., y: 1., z: 1. }
     })
 }
 
 fn rotate_y(surface: surface, angle: float) -> surface {
     c = cos(angle);
     s = sin(angle);
+    tangent= { x: 0., y: 1., z: 0. };
+    normal = { x: c,  y: 0., z: -s };
     surface |> place(on: {
         position: { x: 0., y: 0., z: 0. },
-        normal:   { x: c,  y: 0., z: -s },
-        tangent:  { x: 0., y: 1., z: 0. },
-        scale:    1.
+        tangent:  tangent,
+        normal:   normal,
+        binormal: cross(tangent, normal),
+        scale:    { x: 1., y: 1., z: 1. }
     })
 }
 
 fn rotate_z(surface: surface, angle: float) -> surface {
     c = cos(angle);
     s = sin(angle);
+    normal = { x: c,  y: s,  z: 0. };
+    tangent = { x: -s, y: c,  z: 0. };
     surface |> place(on: {
         position: { x: 0., y: 0., z: 0. },
-        normal:   { x: c,  y: s,  z: 0. },
-        tangent:  { x: -s, y: c,  z: 0. },
-        scale:    1.
+        tangent:  tangent,
+        normal:   normal,
+        binormal: cross(tangent, normal),
+        scale:    { x: 1., y: 1., z: 1. }
     })
 }
 
@@ -83,38 +91,45 @@ fn rand_range(min : float, max: float, seed: int, x: int, y: int, z: int) -> flo
 }
 
 fn jitter_angle(half_spread_degrees: float, seed: int, x: int, y: int, z: int) -> float {
-	(degrees / 180 * pi) * (rand(seed, depth, i, 0) * 2. - 1.)
+	(half_spread_degrees / 180 * pi) * (rand(seed, x, y, z) * 2. - 1.)
 }
 
 -- Avicennia Leaf Blade with pale midrib highlight
 fn leaf(length: float, width: float, u_samples: int = 10, v_samples: int = 6) -> surface {
-    grid_mesh(
-        u_samples,
-        v_samples,
-        fn(u: float, v: float) -> {position: vec3, color: vec3} {
-            envelope = sin(u * pi);
-            half_span = (width / 2.) * envelope;
-            v = v * 2. - 1.;
-            camber = (1. - (v * v)) * 0.45;
-            {
-                position: {
-                    x: v * half_span,
-                    y: u * length,
-                    z: camber,
-                },
-                color: {
-                    r: 0.12 + midrib * 0.14,
-                    g: 0.42 + midrib * 0.12,
-                    b: 0.14 + midrib * 0.04,
-                },
-            }
-        }
-    )
+    gridmesh(res_u: 40, res_v: 20, eval_point: fn(u: float, v: float) {  //-> vertex
+	    // Morphological Profile
+	    length = 65.0; // mm
+	    max_width = 16.0; // semi-blade width
+	    
+	    // Blade silhouette: elliptic-lanceolate taper
+	    blade_profile = sin(u * 3.14159265);
+	    x = v * max_width * blade_profile;
+	    y = u * length;
+	
+	    // Midrib prominence: localized ridge along v = 0, tapering toward the apex
+	    midrib_falloff = exp(-35.0 * v * v);
+	    midrib = (1.0 - u) * midrib_falloff;
+	    
+	    // Camber / slight recurving of lamina margins
+	    blade_camber = (v * v) * 0.4 * blade_profile;
+	    z = (midrib * 1.8) - blade_camber;
+	
+	    {
+	        position: { x: x, y: y, z: z },
+			// Color Gradient (Avicennia marina abaxial vs midrib)
+	    	// Underside: pale greyish-green / silvery lamina with pale yellowish midrib
+	    	color: {
+				r: 0.52 + midrib * 0.18,
+	    		g: 0.60 + midrib * 0.16,
+	    		b: 0.45 + midrib * 0.05,
+	        }
+	    }
+	})
 }
 
 -- Opposite decussate pair with slight pitch and roll jitter
 fn decussate_pair(leaf: surface, seed: int, depth: int, i: int, pitch: float = 38. * pi / 180.) -> surface {
-    j = range(0, 4) |>> fn(j:int) -> float { jitter_angle(half_spread_degrees: 6., seed, depth, i, j) };
+    j = range(0, 4) |>> fn(j:int) -> float { jitter_angle(6., seed, depth, i, j) }; //half_spread_degrees:
     combine([
         leaf |> rotate_x(pitch + j[0]) |> rotate_y(j[1]) |> rotate_z(0.),
         leaf |> rotate_x(pitch + j[2]) |> rotate_y(j[3]) |> rotate_z(pi),
@@ -129,24 +144,27 @@ fn terminal_foliage(leaf: surface, seed: int, depth: int, count: int = 4) -> sur
         decussate_angle = i * pi / 2. + (rand(seed, depth, i, 4) * 2. - 1.) * 10. * pi / 180.;
         scale_f = (1. - s * 0.28) * (1. + (rand(seed, depth, i, 5) * 2. - 1.) * 0.14);
 
+		tangent = { x: 0., y: 1., z: 0. };
+		normal = { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) };
         place(
-            decussate_pair(leaf, seed, depth, i, pitch: 28. * pi / 180. + s * 14. * pi / 180.) |> scale(scale_f),
+            decussate_pair(leaf, seed, depth, i, pitch: 28. * pi / 180. + s * 14. * pi / 180.) |> scale({x:scale_f,y:scale_f,z:scale_f}),
             on: {
                 position: { x: 0., y: z_offset, z: 0. },
-                normal:   { x: cos(decussate_angle), y: 0., z: -sin(decussate_angle) },
-                tangent:  { x: 0., y: 1., z: 0. },
-                scale:    1.,
+                tangent: tangent,
+                normal: normal,
+                binormal: cross(tangent, normal),
+                scale:    {x: 1, y: 1, z: 1}
             }
         )
     })
 }
 
 -- Lofted branch with depth-dependent tessellation and grey bark tone
-fn loft_branch(spline: spline, r_base: float, r_tip: float, u_samples: int = 16, v_samples: int = 12) -> surface {
-    grid_mesh(
-        u_samples,
-        v_samples,
-        fn(u: float, v: float) -> {position: vec3, color: vec3} {
+fn loft_branch(spline: spline, r_base: float, r_tip: float, u_res: int = 16, v_res: int = 12) -> surface {
+    gridmesh(
+        u_res,
+        v_res,
+        fn(u: float, v: float) { //-> vertex
             frame = eval_frame(spline, u);
             flare = (1. - u) * (1. - u) * 0.40;
             r = r_tip + (r_base - r_tip) * (1. - u + flare);
@@ -204,8 +222,8 @@ fn build_branch(
             spline: stem_spline,
             r_base: r_base,
             r_tip: r_tip,
-            u_samples: 16,
-            v_samples: v_res,
+            u_res: 16,
+            v_res: v_res,
         );
 
         apex_frame = eval_frame(stem_spline, 0.98);
@@ -242,7 +260,7 @@ fn build_branch(
         intermediate_foliage = if depth <= 2 {
             f_mid = eval_frame(stem_spline, 0.55);
             decussate_pair(leaf, seed, depth, id, pitch: 34. * pi / 180.)
-                |> scale(1.15)
+                |> scale({x:1.15,y:1.15,z:1.15})
                 |> place(on: f_mid)
         } else {
             combine([])
@@ -274,17 +292,17 @@ fn cable_roots(seed: int, count: int, r_trunk: float) -> surface {
             spline: root_spline,
             r_base: 2.2,
             r_tip: 0.4,
-            u_samples: 8,
-            v_samples: 8,
+            u_res: 8,
+            v_res: 8,
         )
     })
 }
 
 fn pencil_root(height: float, radius: float) -> surface {
-    grid_mesh(
+    gridmesh(
         8,
         8,
-        fn(u: float, v: float) -> {position: vec3, color: vec3} {
+        fn(u: float, v: float) { // ->vertex
             r = if u > 0.85 {
                 radius * cos(((u - 0.85) / 0.15) * pi / 2.)
             } else {
@@ -334,14 +352,15 @@ fn scatter_pneumatophores(seed: int, count: int, scatter_radius: float, height: 
         pos_z = r * sin(theta) + jz;
 
         root
-            |> scale(h_scale)
+            |> scale({x:h_scale,y:h_scale,z:h_scale})
             |> rotate_x(tilt_x)
             |> rotate_z(tilt_z)
             |> place(on: {
                 position: { x: pos_x, y: 0., z: pos_z },
-                normal:   { x: 1., y: 0., z: 0. },
                 tangent:  { x: 0., y: 1., z: 0. },
-                scale:    1.,
+                normal:   { x: 1., y: 0., z: 0. },
+                binormal: { x: 0., y: 0., z: -1. },
+                scale:    { x: 1., y: 1., z: 1. }
             })
     })
 }

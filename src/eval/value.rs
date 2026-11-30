@@ -1,7 +1,7 @@
 use super::{
 	Result,
 	ast::{*, span::Span},
-	EvaluatedArg, Rc, Environment, Spline, Surface, EvalError, args::get
+	EvaluatedArg, Rc, Environment, Spline, Surface, EvalError, TypeRegistry
 };
 use derive_more::Debug;
 #[derive(Debug, Clone)]
@@ -52,31 +52,51 @@ impl<'t> Value<'t> {
 	}
 
 	/// Checks whether this runtime value satisfies the given static type contract.
-	pub fn matches_type(&self, expected: &Type<'t>) -> bool {
-		match (self, expected) {
-			// Primitive exact matches
-			(Value::Integer(_), Type::Integer) => true,
-			(Value::Float(_), Type::Float) => true,
-			// Cross-numeric promotion: an integer literal or value satisfies float contracts
-			(Value::Integer(_), Type::Float) => true,
-			(Value::Bool(_), Type::Bool) => true,
+	pub fn matches_type(
+        &self,
+        expected: &Type<'t>,
+        registry: &TypeRegistry<'t>,
+        span: Span,
+    ) -> Result<'t, bool> {
+        let concrete_ty = registry.resolve(expected, span)?;
 
-			// Homogeneous collections
-			(Value::List(items), Type::List(elem_ty)) => items.iter().all(|item| item.matches_type(&elem_ty)),
+        match (self, &concrete_ty) {
+            (Value::Integer(_), Type::Integer) => Ok(true),
+            (Value::Float(_), Type::Float) => Ok(true),
+            (Value::Bool(_), Type::Bool) => Ok(true),
+            (Value::Spline(_), Type::Spline) => Ok(true),
+            (Value::Surface(_), Type::Surface) => Ok(true),
+            
+            (Value::Record(val_fields), Type::Record(expected_fields)) => {
+                if val_fields.len() != expected_fields.len() {
+                    return Ok(false);
+                }
 
-			// Records: all expected fields must exist and match types structurally
-			(Value::Record(fields), Type::Record(expected_fields)) => expected_fields
-				.iter()
-				.all(|(expected_name, exp_ty)| get(fields, expected_name).map(|val| val.matches_type(&exp_ty)).unwrap_or(false)),
+                // Both are sorted by key: pairwise comparison
+                for ((v_key, v_val), (e_key, e_ty)) in val_fields.iter().zip(expected_fields.iter()) {
+                    if v_key != e_key {
+                        return Ok(false);
+                    }
+                    if !v_val.matches_type(&e_ty.node, registry, e_ty.span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
 
-			// Callables: functions and builtins satisfy the Function contract
-			(Value::Function { .. } | Value::Builtin { .. }, Type::Function { .. }) => todo!(),
+            (Value::List(items), Type::List(elem_ty)) => {
+                for item in items {
+                    if !item.matches_type(&elem_ty.node, registry, elem_ty.span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
 
-			// Everything else is a mismatch
-			_ => false,
-		}
-	}
-
+            _ => Ok(false),
+        }
+    }
+	
 	/// Silently promotes integers to floats, returning an f64.
 	pub fn as_float(&self, span: Span) -> Result<'t, f32> {
 		match self {

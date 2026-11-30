@@ -133,7 +133,7 @@ impl<'a, 't> Args<'a, 't> {
 	/// Extracts an argument from a fixed slot index.
 	pub fn nth<T: FromValue<'t>>(&mut self, idx: usize) -> Result<'t, Option<T>> {
 		match self.slots[idx].take() {
-			Some((val, span)) => Ok(Some(T::from_value(val, span)?)),
+			Some((val, span)) => Ok(Some(T::from_value(val, span).inspect_err(|_| self.defuse())?)),
 			None => Ok(None),
 		}
 	}
@@ -209,7 +209,7 @@ pub(crate) fn run_builtin_with_named_args<'a, 'e, 't: 'e>(
 	let mut extractor = Args::new(function_name, parameters, args, call_span)?;
 
 	// Execute the user builtin
-	let result = body(&mut extractor)?;
+	let result = body(&mut extractor).inspect_err(|_| extractor.defuse())?;
 
 	// Automatically check that every arg was fetched exactly once
 	extractor.verify_all_consumed()?;
@@ -235,14 +235,12 @@ pub(crate) fn register_with_named_args<'t>(
 }
 
 pub fn register_core_builtins<'t>(ref mut env: &mut Environment<'t>) {
-	// --- Constants ---
-	env.define("pi", Value::Float(std::f32::consts::PI));
 	// --- Functions ---
 	// --- Maths ---
 	macro_rules! builtin {
 		($($id:ident $path:path),*) => {{$(register(env, stringify!($id), move |[x]:[&EvaluatedArg<'t>;1]| Ok(Value::Float(x.as_float()?.$id()))); )*}};
     }
-	builtin! {sin f32::sin, cos f32::cos, sqrt f32::sqrt, abs f32::abs}
+	builtin! {sin f32::sin, cos f32::cos, sqrt f32::sqrt, abs f32::abs, exp f32::exp}
 	register(env, "int", &|[x]: [&EvaluatedArg<'t>; _]| {
 		Ok(Value::Integer(x.as_float()? as i64))
 	});

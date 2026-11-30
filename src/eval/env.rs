@@ -1,9 +1,15 @@
 use std::{cell::RefCell, rc::Rc, collections::HashMap};
+use crate::eval::EvaluatedArg;
+
 use super::{
-	ast::{Item, Program, span::Span},
+	ast::{
+		Item, Program,
+		span::{Span, Spanned},
+	},
 	error::{Result, EvalError},
 	Value,
 	call::invoke_callable,
+	types::TypeRegistry,
 };
 
 /// An individual lexical scope level storing local bindings.
@@ -33,6 +39,8 @@ impl<'t> Scope<'t> {
 #[derive(Clone, Debug)]
 pub struct Environment<'t> {
 	pub current: Rc<RefCell<Scope<'t>>>,
+	/// Global type registry containing hoisted aliases and cyclic checking.
+	pub type_registry: Rc<RefCell<TypeRegistry<'t>>>,
 }
 
 impl<'t> Environment<'t> {
@@ -40,6 +48,7 @@ impl<'t> Environment<'t> {
 	pub fn new_root() -> Self {
 		Self {
 			current: Rc::new(RefCell::new(Scope::new())),
+			type_registry: Rc::new(RefCell::new(TypeRegistry::new())),
 		}
 	}
 
@@ -50,6 +59,7 @@ impl<'t> Environment<'t> {
 	pub fn enter_scope(&self) -> Self {
 		Self {
 			current: Rc::new(RefCell::new(Scope::with_parent(Rc::clone(&self.current)))),
+			type_registry: Rc::clone(&self.type_registry),
 		}
 	}
 
@@ -100,18 +110,41 @@ impl<'t> Environment<'t> {
 		let available = self.visible_names();
 		let similar = super::error::find_similar(name, &available);
 
-		Err(EvalError::UnboundVariable { name, available, similar, span })
+		Err(EvalError::UnboundVariable {
+			name,
+			available,
+			similar,
+			span,
+		})
 	}
 
 	/// Loads top-level declarations (functions, constants) into the root scope.
 	pub fn load_program(&mut self, program: &'t Program<'t>) -> Result<'t, ()> {
+		// --- Pass 1: Hoist type aliases and register signatures ---
 		for item in &program.items {
-			match &item.node {
-				Item::Const { name, value, .. } => {
+			if let Spanned {
+				node: Item::TypeAlias { name, target },
+				..
+			} = item
+			{
+				self.type_registry.borrow_mut().define(name.node, target.node.clone(), name.span)?;
+			}
+		}
+
+		// Validate that all aliases resolve without cycles
+		for (_name, (ty, span)) in &self.type_registry.borrow().aliases {
+			self.type_registry.borrow().resolve(ty, *span)?;
+		}
+
+		// --- Pass 2: Bind top-level lets and functions ---
+		for Spanned{node:item,..} in &program.items {
+			match item {
+				Item::TypeAlias{..} => {}, // Already hoisted
+				Item::Binding { name, value, .. } => {
 					let evaluated = self.eval_expr(value)?;
 					self.define(name.node, evaluated);
 				},
-				Item::Function {
+				Item::FunctionDef {
 					name,
 					parameters,
 					return_type,
@@ -132,8 +165,8 @@ impl<'t> Environment<'t> {
 	}
 
 	/// Invokes a zero-argument top-level entry point function by name (e.g., "main").
-	pub fn invoke_entry(&mut self, entry_name: &'t str, span: Span) -> Result<'t> {
+	pub fn invoke_entry(&mut self, entry_name: &'t str, span: Span, args: &[EvaluatedArg<'t>]) -> Result<'t> {
 		let callee = self.lookup(entry_name, span)?.clone();
-		invoke_callable(&callee, &[], span)
+		invoke_callable(&callee, args, span)
 	}
 }

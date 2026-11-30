@@ -7,48 +7,39 @@ use chumsky::error::Rich;
 use chumsky::span::SimpleSpan;
 
 pub trait EmitParseError {
-    fn emit(&self, source_id: &str, source_code: &str);
+	fn emit(&self, source_id: &str, source_code: &str);
 }
 
 impl<'a> EmitParseError for Rich<'a, char, SimpleSpan<usize>> {
-    fn emit(&self, source_id: &str, source_code: &str) {
-        let span_range: std::ops::Range<usize> = self.span().into_range();
+	fn emit(&self, source_id: &str, source_code: &str) {
+		let span_range: std::ops::Range<usize> = self.span().into_range();
 
-        let mut builder = Report::build(ReportKind::Error, (source_id, span_range.clone()))
-            .with_code("E0001")
-            .with_message(self.reason().to_string())
-            .with_label(
-                Label::new((source_id, span_range))
-                    .with_message(format!("{}", self.reason().fg(Color::Red)))
-                    .with_color(Color::Red),
-            );
+		let mut builder = Report::build(ReportKind::Error, (source_id, span_range.clone()))
+			.with_code("E0001")
+			.with_message(self.reason().to_string())
+			.with_label(
+				Label::new((source_id, span_range))
+					.with_message(format!("{}", self.reason().fg(Color::Red)))
+					.with_color(Color::Red),
+			);
 
-        // Add contextual hints from Chumsky's expected tokens
-        let expected: Vec<_> = self.expected().map(|e| e.to_string()).collect();
-        if !expected.is_empty() {
-            builder = builder.with_help(format!(
-                "Expected one of: {}",
-                expected.join(", ").as_str().fg(Color::Yellow)
-            ));
-        }
+		// Add contextual hints from Chumsky's expected tokens
+		let expected: Vec<_> = self.expected().map(|e| e.to_string()).collect();
+		if !expected.is_empty() {
+			builder = builder.with_help(format!("Expected one of: {}", expected.join(", ").as_str().fg(Color::Yellow)));
+		}
 
-        builder
-            .finish()
-            .eprint((source_id, Source::from(source_code)))
-            .unwrap();
-    }
+		builder.finish().eprint((source_id, Source::from(source_code))).unwrap();
+	}
 }
 
 pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>> {
-	let comment = just("--").then(any().and_is(text::newline().not()).repeated()).ignored();
+	let comment = just("--").or(just("//")).then(any().and_is(text::newline().not()).repeated()).ignored();
 
 	let ws = choice((text::whitespace().at_least(1).ignored(), comment)).repeated().ignored();
 
 	let id = text::ident();
 
-	/*fn span<'src: 'b+'t, 'b, 't, T>(node: T, extra: &mut chumsky::input::MapExtra<'src, 'b, &'t str, Err<Rich<'t, char>>>) -> Spanned<T> {
-		Spanned { node, span: extra.span() }
-	}*/
 	macro_rules! span {
 		() => {
 			|node, extra| Spanned {
@@ -64,14 +55,14 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				.clone()
 				.padded_by(ws)
 				.delimited_by(just('['), just(']'))
+				.map_with(span!())
 				.map(|t| Type::List(Box::new(t)));
 
 			let field = id
 				.clone()
 				.padded_by(ws)
 				.then_ignore(just(':'))
-				.then(ty.clone().map_with(span!()).padded_by(ws))
-				.map(|(name, Spanned { node: field_ty, .. })| (name, field_ty));
+				.then(ty.clone().map_with(span!()).padded_by(ws));
 
 			let record_ty = field
 				.separated_by(just(','))
@@ -106,7 +97,9 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 					return_type,
 				});
 
-			choice((list_ty, record_ty, primitive_ty, fn_ty))
+			let named = id.map(|id| Type::Named(id));
+
+			choice((list_ty, record_ty, primitive_ty, fn_ty, named))
 		},
 	);
 
@@ -483,22 +476,52 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		)
 		.map(|((name, ty), default)| Parameter { name, ty, default });
 
-	let fn_item = just("fn")
+	let parameters = parameter
+		.separated_by(just(','))
+		.allow_trailing()
+		.collect::<Vec<_>>()
+		.delimited_by(just('('), just(')'))
+		.padded_by(ws);
+
+	let fn_header = text::keyword("fn")
 		.padded_by(ws)
 		.ignore_then(id.map_with(span!()))
-		.then(
-			parameter
-				.separated_by(just(','))
-				.allow_trailing()
-				.collect::<Vec<_>>()
-				.delimited_by(just('('), just(')'))
-				.padded_by(ws),
-		)
-		// Optional `-> Type`
-		.then(just("->").padded_by(ws).ignore_then(ty.clone()).map_with(span!()).or_not())
-		.then(just('=').padded_by(ws).ignore_then(expr.clone()).or(expr.clone()))
-		.then_ignore(just(';').padded_by(ws).or_not())
-		.map(|(((name, parameters), return_type), body)| Item::Function {
+		.then(parameters)
+		.then(just("->").padded_by(ws).ignore_then(ty.clone().map_with(span!())).or_not())
+		.padded_by(ws);
+
+	let expr_body = just('=')
+		.padded_by(ws)
+		.ignore_then(expr.clone())
+		.then_ignore(just(';').padded_by(ws).or_not());
+
+	// FIXME: factorize
+	let binding = id
+		.padded_by(ws)
+		.then_ignore(just('='))
+		.then(expr.clone().padded_by(ws))
+		.then_ignore(just(';'))
+		.map(|(name, value)| Statement::Binding { name, value });
+
+	let expr_stmt = expr.clone().padded_by(ws).then_ignore(just(';')).map(Statement::Expr);
+
+	let stmt = choice((binding, expr_stmt));
+
+	let block = stmt
+		.repeated()
+		.collect::<Vec<_>>()
+		.then(expr.clone().padded_by(ws))
+		.delimited_by(just('{'), just('}'))
+		.map(|(statements, tail_expression)| Block {
+			statements,
+			tail_expression: Box::new(tail_expression),
+		})
+		.map(|block| Expr::Block(block))
+		.map_with(span!());
+
+	let fn_item = fn_header
+		.then(choice((expr_body, block)))
+		.map(|(((name, parameters), return_type), body)| Item::FunctionDef {
 			name,
 			parameters,
 			return_type,
@@ -512,16 +535,21 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		.then_ignore(just('=').padded_by(ws))
 		.then(expr)
 		.then_ignore(just(';').padded_by(ws).or_not())
-		.map(|((name, ty), value)| Item::Const { name, ty, value });
+		.map(|((name, ty), value)| Item::Binding { name, ty, value });
 
-	choice((const_item, fn_item))
+	let type_alias = text::keyword("type")
+		.padded_by(ws)
+		.ignore_then(id.map_with(span!()))
+		.then_ignore(just('=').padded_by(ws))
+		.then(ty.clone().map_with(span!()))
+		.then_ignore(just(';').padded_by(ws))
+		.map(|(name, target)| Item::TypeAlias { name, target });
+
+	choice((const_item, fn_item, type_alias))
 		.map_with(span!())
 		.repeated()
 		.collect::<Vec<_>>()
 		.padded_by(ws)
 		.then_ignore(end())
-		.map_with(|items, e| Program {
-            items,
-            span: e.span(),
-        })
+		.map_with(|items, e| Program { items, span: e.span() })
 }

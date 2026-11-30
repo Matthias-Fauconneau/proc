@@ -1,4 +1,4 @@
-#![feature(iterator_try_collect, clone_from_ref)]
+#![feature(iterator_try_collect, clone_from_ref, deref_patterns)]
 use std::{
 	env,
 	fs::{File, read_to_string},
@@ -194,6 +194,8 @@ impl Mat4 {
 }
 
 use std::rc::Rc;
+
+use crate::eval::EvaluatedArg;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spline(Vec<[f32; 3]>);
 
@@ -467,22 +469,22 @@ fn register_std_builtins<'e, 't: 'e>(env: &'e mut Environment<'t>) {
 		Ok(Value::Surface(Rc::new(combined)))
 	});
 
-	register(env, "grid_mesh", &["u_samples", "v_samples", "eval_point"], |args: &mut Args| {
-		let u_samples = args.get_or("u_samples", 4)?;
-		let v_samples = args.get_or("v_samples", 4)?;
+	register(env, "gridmesh", &["res_u", "res_v", "eval_point"], |args: &mut Args| {
+		let res_u = args.get_or("res_u", 4)?;
+		let res_v = args.get_or("res_v", 4)?;
 		let eval_point = args.get::<Value>("eval_point")?;
 		let mut positions = Vec::new();
 		let mut colors = Vec::new();
-		let mut grid_idx = vec![vec![0u32; v_samples + 1]; u_samples + 1];
+		let mut grid_idx = vec![vec![0u32; res_v + 1]; res_u + 1];
 
 		let eps_sq = 1e-8;
 
-		for i in 0..=u_samples {
-			let u = i as f32 / u_samples as f32;
+		for i in 0..=res_u {
+			let u = i as f32 / res_u as f32;
 			let mut row_anchor: Option<(u32, [f32; 3])> = None;
 
-			for j in 0..=v_samples {
-				let v = j as f32 / v_samples as f32;
+			for j in 0..=res_v {
+				let v = j as f32 / res_v as f32;
 				let span = args.call_span;
 				let p = invoke_callable(
 					&eval_point,
@@ -504,14 +506,14 @@ fn register_std_builtins<'e, 't: 'e>(env: &'e mut Environment<'t>) {
 				let Value::Record(ref p) = p else {
 					return Err(EvalError::ReturnTypeMismatch {
 						function_name: "eval_point",
-						expected: "{{position: {{x, y, z}}, color: {{r, g, b}}}}".to_string(),
+						expected: "vertex".to_string(),
 						found: p.type_name(),
 						type_span: span,
 						value_span: span,
 					});
 				};
 
-				let position : [f32;3] = extract(p, "position", span)?;
+				let position: [f32; 3] = extract(p, "position", span)?;
 
 				// Detect collapsed edges (e.g. apex tip at u=1.0 or base at u=0.0)
 				let mut deduplicated_id = None;
@@ -544,8 +546,8 @@ fn register_std_builtins<'e, 't: 'e>(env: &'e mut Environment<'t>) {
 		// 2. Triangulate cells using shortest-diagonal Delaunay split and fan collapse
 		let mut indices: Vec<[u32; 3]> = Vec::new();
 
-		for i in 0..u_samples {
-			for j in 0..v_samples {
+		for i in 0..res_u {
+			for j in 0..res_v {
 				let v00 = grid_idx[i][j];
 				let v10 = grid_idx[i + 1][j];
 				let v11 = grid_idx[i + 1][j + 1];
@@ -662,7 +664,11 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 		register_std_builtins(env);
-		match env.invoke_entry("main", program.span) {
+		match env.invoke_entry("main", program.span, &[EvaluatedArg {
+			name: Some("seed"),
+			value: Value::Integer(42),
+			span: program.span,
+		}]) {
 			Ok(val) => val,
 			Err(err) => {
 				err.emit(&source_id, &source_code);

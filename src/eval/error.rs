@@ -86,9 +86,25 @@ pub enum EvalError<'t> {
 	},
 
 	// --- Typing & Coercion ---
+	UnknownType {
+		name: &'t str,
+		#[allow(unused)] available: Vec<&'t str>,
+		similar: Option<&'t str>,
+		span: Span,
+	},
+	DuplicateTypeAlias {
+		name: &'t str,
+		first_span: Span,
+		duplicate_span: Span,
+	},
+	CyclicTypeAlias {
+		name: &'t str,
+		#[allow(unused)] cycle_path: Vec<(&'t str, Span)>,
+		span: Span,
+	},
 	TypeMismatch {
-		expected: &'static str,
-		found: &'static str,
+		expected: &'t str,
+		found: &'t str,
 		span: Span,
 	},
 
@@ -116,7 +132,6 @@ pub enum EvalError<'t> {
 		len: usize,
 		span: Span,
 	},
-
 	/*// --- Math ---
 	DivisionByZero {
 		span: Span,
@@ -131,7 +146,73 @@ pub enum EvalError<'t> {
 impl<'t> EvalError<'t> {
 	pub fn emit(&self, source_id: &str, source_code: &str) {
 		match self {
-			EvalError::UnboundVariable {
+			EvalError::UnknownType {
+				name,
+				available: _,
+				similar,
+				span,
+			} => {
+				let range: std::ops::Range<usize> = (*span).into();
+
+				let mut report = Report::build(ReportKind::Error, (source_id, range.clone()))
+					.with_code("E0116")
+					.with_message(format!("Cannot find type `{}` in this scope", name.fg(Color::Red)))
+					.with_label(Label::new((source_id, range)).with_message("type not found").with_color(Color::Red));
+
+				if let Some(suggestion) = similar {
+					report = report.with_help(format!(
+						"A type alias with a similar name exists: `{}`",
+						suggestion.fg(Color::Yellow)
+					));
+				}
+
+				report.finish().eprint((source_id, Source::from(source_code))).unwrap();
+			},
+			EvalError::DuplicateTypeAlias {
+				name,
+				first_span,
+				duplicate_span,
+			} => {
+				let first_range: std::ops::Range<usize> = (*first_span).into();
+				let dup_range: std::ops::Range<usize> = (*duplicate_span).into();
+
+				Report::build(ReportKind::Error, (source_id, dup_range.clone()))
+					.with_code("E0118")
+					.with_message(format!("Type alias `{}` is defined multiple times", name.fg(Color::Red)))
+					.with_label(
+						Label::new((source_id, first_range))
+							.with_message("first definition of type alias `{name}` here")
+							.with_color(Color::Blue),
+					)
+					.with_label(
+						Label::new((source_id, dup_range))
+							.with_message(format!("`{name}` re-defined here"))
+							.with_color(Color::Red),
+					)
+					.with_help("Type alias names must be unique within the same module/scope.")
+					.finish()
+					.eprint((source_id, Source::from(source_code)))
+					.unwrap();
+			},
+			
+			Self::CyclicTypeAlias { name, span, .. } => {
+				let range: std::ops::Range<usize> = (*span).into();
+
+				Report::build(ReportKind::Error, (source_id, range.clone()))
+					.with_code("E0117")
+					.with_message(format!("Cyclic dependency detected in type alias `{}`", name.fg(Color::Red)))
+					.with_label(
+						Label::new((source_id, range))
+							.with_message("cyclic reference occurs here")
+							.with_color(Color::Red),
+					)
+					.with_help("Type aliases cannot directly or indirectly reference themselves without an indirection.")
+					.finish()
+					.eprint((source_id, Source::from(source_code)))
+					.unwrap();
+			},
+
+			Self::UnboundVariable {
 				name,
 				available,
 				similar,
