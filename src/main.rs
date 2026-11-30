@@ -615,7 +615,7 @@ mod glb;
 fn main() -> ExitCode {
 	let args: Vec<String> = env::args().collect();
 	if args.len() < 2 {
-		eprintln!("Usage: {} <input.cad> [output.glb]", args[0]);
+		eprintln!("Usage: {} <input.ul> [output.glb]", args[0]);
 		return ExitCode::FAILURE;
 	}
 
