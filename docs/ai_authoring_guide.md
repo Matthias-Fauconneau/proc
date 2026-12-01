@@ -15,7 +15,7 @@ Adhere strictly to the language specification:
 - Types & Records:
    - Pure structural typing. No nominal struct definitions.
    - Transparent aliases: `type vec3 = ( x: float, y: float, z: float );`
-   - Primitives: `float`, `int`, `bool`, `surface`
+   - Primitives: `float`, `int`, `bool`, `Surface`
    - Record literals use `( field: value, ... )`
    - Vertex standard: `( pos: ( x: float, y: float, z: float ), color: ( r: float, g: float, b: float ) )`
 
@@ -81,7 +81,7 @@ fn smoothstep(edge0: float, edge1: float, x: float) -> float {
 }
 
 // --- Parametric Geometry Generators ---
-fn leaf_lamina(seed: int = 42) -> surface {
+fn leaf_lamina(seed: int = 42) -> Surface {
     gridmesh(res_u: 48, res_v: 24, fn(u: float, v: float) -> vertex {
         // Normalized [u,v] domain in [0, 1]
         length = 70;

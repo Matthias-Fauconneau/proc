@@ -95,8 +95,8 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				text::keyword("bool").to(TypeKind::Bool),
 				text::keyword("int").to(TypeKind::Integer),
 				text::keyword("float").to(TypeKind::Float),
-				text::keyword("spline").to(TypeKind::Spline),
-				text::keyword("surface").to(TypeKind::Surface),
+				text::keyword("Spline").to(TypeKind::Spline),
+				text::keyword("Surface").to(TypeKind::Surface),
 				//text::keyword("volume").to(Type::Volume),
 			)).map(Type::anonymous);
 

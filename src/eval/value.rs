@@ -77,7 +77,7 @@ impl<'t> Value<'t> {
 			Self::Function { .. } => "fn",
 			Self::Builtin { .. } => "builtin",
 			Self::Spline(_) => "spline",
-			Self::Surface(_) => "surface",
+			Self::Surface(_) => "Surface",
 		}
 	}
 

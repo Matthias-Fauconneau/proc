@@ -110,7 +110,7 @@ impl<'t> Type<'t> {
 	}
 }
 
-#[allow(unused)] pub const BUILTIN_TYPES: &[&str] = &["bool", "int", "float", "spline", "surface"];*/
+#[allow(unused)] pub const BUILTIN_TYPES: &[&str] = &["bool", "int", "float", "Spline", "Surface"];*/
 
 #[derive(Clone, Debug, Default)]
 pub struct TypeRegistry<'t> {

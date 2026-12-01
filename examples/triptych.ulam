@@ -5,18 +5,7 @@ type Vertex = (position: Point, color: Color);
 
 let pi: float = 3.14159265359;
 
-// --- Transform Helper ---
-fn translate(offset: Vec) -> fn(Point) -> Point {
-    fn(p: Point) -> Point {
-        (
-            x: p.x + offset.x,
-            y: p.y + offset.y,
-            z: p.z + offset.z
-        )
-    }
-}
-
-// --- Entity 1: Twisted Ribbon Arch ---
+// --- Entity 1: Twisted Ribbon Arch (shifted x = -12.0) ---
 let arch_radius: float = 6.0;
 let arch_height: float = 9.0;
 let ribbon_width: float = 1.4;
@@ -34,7 +23,7 @@ fn arch_patch(u: float, v: float) -> Vertex {
 
     (
         position: (
-            x: center_x + offset_x,
+            x: center_x + offset_x - 12.0,
             y: offset_y,
             z: center_z
         ),
@@ -42,7 +31,7 @@ fn arch_patch(u: float, v: float) -> Vertex {
     )
 }
 
-// --- Entity 2: Fluted Column ---
+// --- Entity 2: Fluted Column (centered at origin) ---
 let column_height: float = 10.0;
 let base_radius: float = 1.8;
 let flute_count: float = 14.0;
@@ -53,19 +42,19 @@ fn column_patch(u: float, v: float) -> Vertex {
 
     r = base_radius * (1.0 - 0.12 * v * v);
     flute = sin(theta * flute_count) * flute_depth;
-    r = r + flute;
+    final_r = r + flute;
 
     (
         position: (
-            x: cos(theta) * r,
-            y: sin(theta) * r,
+            x: cos(theta) * final_r,
+            y: sin(theta) * final_r,
             z: v * column_height
         ),
         color: (r: 0.75, g: 0.80, b: 0.85)
     )
 }
 
-// --- Entity 3: Nautilus Spiral Horn ---
+// --- Entity 3: Nautilus Spiral Horn (shifted x = +14.0) ---
 let spiral_turns: float = 2.5;
 let max_theta: float = spiral_turns * 2.0 * pi;
 let growth_rate: float = 0.18;
@@ -87,7 +76,7 @@ fn nautilus_patch(u: float, v: float) -> Vertex {
 
     (
         position: (
-            x: center_x + offset_x,
+            x: center_x + offset_x + 14.0,
             y: center_y + offset_y,
             z: center_z + offset_z
         ),
@@ -96,15 +85,10 @@ fn nautilus_patch(u: float, v: float) -> Vertex {
 }
 
 // --- Entry Point ---
-fn main(seed: int) -> surface {
-    arch = gridmesh(16, 64, arch_patch)
-        |>> translate((x: -12.0, y: 0.0, z: 0.0));
-
-    column = gridmesh(48, 32, column_patch)
-        |>> translate((x: 0.0, y: 0.0, z: 0.0));
-
-    nautilus = gridmesh(24, 80, nautilus_patch)
-        |>> translate((x: 14.0, y: 0.0, z: 0.0));
+fn main(seed: int) -> Surface {
+    arch = gridmesh(16, 64, arch_patch);
+    column = gridmesh(48, 32, column_patch);
+    nautilus = gridmesh(24, 80, nautilus_patch);
 
     combine([arch, column, nautilus])
 }

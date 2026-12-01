@@ -64,7 +64,7 @@ impl<'t> fmt::Display for TypeKind<'t> {
 				write!(f, " }}")
 			},
 			Spline => write!(f, "spline"),
-			Surface => write!(f, "surface"),
+			Surface => write!(f, "Surface"),
 		}
 	}
 }
