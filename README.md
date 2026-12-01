@@ -1,4 +1,6 @@
-# proc
+<img width="1920" height="1080" alt="triptych" src="https://github.com/user-attachments/assets/288fe4eb-260b-47fc-a6b7-1eff8c9a7ef4" />
+
+# μλ 
 
 `µλ` is a declarative procedural geometry DSL and compiler in Rust that enforces strict lexical isolation with first-class closures, pure structural typing, and deterministic sampling to synthesize parametric surfaces directly into binary GLB assets.
 
