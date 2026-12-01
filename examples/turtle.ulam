@@ -1,6 +1,6 @@
-// Procedural Sea Turtle
-// Features a teardrop domed carapace with scute relief, cream plastron,
-// sweeping hydrofoil front & rear flippers, sculpted head with eyes, and tail.
+// Procedural Green Sea Turtle (modeled after examples/turtle.webp)
+// Uses pure-ulam 2D Voronoi cellular math for polygonal scales & scutes,
+// swept downward swimming flippers, overhanging carapace rim, and sculpted head.
 
 type Vec3   = (x: float, y: float, z: float);
 type Color  = (r: float, g: float, b: float);
@@ -20,6 +20,8 @@ fn clamp(x: float, lo: float, hi: float) -> float {
     if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+
 fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
 
 fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
@@ -33,6 +35,8 @@ fn bump(x: float, center: float, width: float) -> float {
     d = (x - center) / width;
     exp(-d * d)
 }
+
+fn floor_i(x: float) -> int = int(x + 10000.0) - 10000;
 
 fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
 
@@ -64,49 +68,115 @@ fn upright_frame(curve: Spline, t: float) -> Frame {
     )
 }
 
-// --- Carapace (Domed Upper Shell with Scute Relief) ---
-fn carapace() -> Surface {
-    gridmesh(res_u: 44, res_v: 64, eval_point: fn(u: float, v: float) -> Vertex {
+// --- Pure-Ulam 2D Voronoi Cellular Distance (d2 - d1 edge metric + cell hash) ---
+type CellHit = (edge: float, d1: float, hash: float);
+
+fn voronoi_cell_dist(px: float, py: float, cx: int, cy: int, seed: int) -> float {
+    fx = cx + 0.15 + rand(seed, cx, cy, 1) * 0.70;
+    fy = cy + 0.15 + rand(seed, cx, cy, 2) * 0.70;
+    dx = px - fx;
+    dy = py - fy;
+    sqrt(dx * dx + dy * dy)
+}
+
+fn voronoi2d(px: float, py: float, seed: int) -> CellHit {
+    ix = floor_i(px);
+    iy = floor_i(py);
+
+    // Evaluate 3x3 neighborhood
+    c00 = voronoi_cell_dist(px, py, ix - 1, iy - 1, seed);
+    c10 = voronoi_cell_dist(px, py, ix,     iy - 1, seed);
+    c20 = voronoi_cell_dist(px, py, ix + 1, iy - 1, seed);
+    c01 = voronoi_cell_dist(px, py, ix - 1, iy,     seed);
+    c11 = voronoi_cell_dist(px, py, ix,     iy,     seed);
+    c21 = voronoi_cell_dist(px, py, ix + 1, iy,     seed);
+    c02 = voronoi_cell_dist(px, py, ix - 1, iy + 1, seed);
+    c12 = voronoi_cell_dist(px, py, ix,     iy + 1, seed);
+    c22 = voronoi_cell_dist(px, py, ix + 1, iy + 1, seed);
+
+    // Track smallest (d1) and second smallest (d2)
+    d1 = 99.0;
+    d2 = 99.0;
+
+    // Unrolled min-2 updates
+    d2 = if c00 < d1 { d1 } else if c00 < d2 { c00 } else { d2 };
+    d1 = min_f(d1, c00);
+
+    d2 = if c10 < d1 { d1 } else if c10 < d2 { c10 } else { d2 };
+    d1 = min_f(d1, c10);
+
+    d2 = if c20 < d1 { d1 } else if c20 < d2 { c20 } else { d2 };
+    d1 = min_f(d1, c20);
+
+    d2 = if c01 < d1 { d1 } else if c01 < d2 { c01 } else { d2 };
+    d1 = min_f(d1, c01);
+
+    d2 = if c11 < d1 { d1 } else if c11 < d2 { c11 } else { d2 };
+    d1 = min_f(d1, c11);
+
+    d2 = if c21 < d1 { d1 } else if c21 < d2 { c21 } else { d2 };
+    d1 = min_f(d1, c21);
+
+    d2 = if c02 < d1 { d1 } else if c02 < d2 { c02 } else { d2 };
+    d1 = min_f(d1, c02);
+
+    d2 = if c12 < d1 { d1 } else if c12 < d2 { c12 } else { d2 };
+    d1 = min_f(d1, c12);
+
+    d2 = if c22 < d1 { d1 } else if c22 < d2 { c22 } else { d2 };
+    d1 = min_f(d1, c22);
+
+    (edge: d2 - d1, d1: d1, hash: rand(seed, ix, iy, 3))
+}
+
+// --- Carapace (Warm Amber-Chestnut Dome with Polygonal Scutes & Cream Seams) ---
+fn carapace(seed: int) -> Surface {
+    gridmesh(res_u: 64, res_v: 88, eval_point: fn(u: float, v: float) -> Vertex {
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
 
-        // Heart/teardrop sea-turtle shell planform (+Z forward, -Z rear)
-        taper = 1.0 - 0.24 * smoothstep(0.1, -1.0, st);
+        // Elongated sea-turtle heart/teardrop planform (+Z forward, -Z rear)
+        taper = 1.0 - 0.28 * smoothstep(0.05, -1.0, st);
         nuchal_notch = 1.0 - 0.08 * exp(-14.0 * (1.0 - st) * (1.0 - st));
         r_scale = taper * nuchal_notch;
 
-        x = u * 1.48 * ct * r_scale;
-        z = u * 1.85 * st * r_scale;
+        x = u * 1.42 * ct * r_scale;
+        z = u * 1.92 * st * r_scale;
 
-        // Smooth dome with gentle flared marginal rim
-        dome = sqrt(max_f(0.0, 1.0 - u * u * 0.92));
-        rim_flare = 0.06 * smoothstep(0.82, 0.96, u) * (1.0 - smoothstep(0.96, 1.0, u));
-        keel = 0.05 * exp(-20.0 * ct * ct * u * u) * (1.0 - u * u);
+        // Asymmetric dome: fuller toward front-mid, sloping down toward rear, overhanging rim
+        front_bias = 1.0 + 0.14 * st * (1.0 - u * u);
+        dome = sqrt(max_f(0.0, 1.0 - u * u * 0.94)) * front_bias;
+        rim_lip = 0.04 * smoothstep(0.84, 0.94, u) - 0.09 * smoothstep(0.92, 1.0, u);
+        keel = 0.025 * exp(-25.0 * ct * ct * u * u) * smoothstep(0.10, 0.30, u) * (1.0 - u * u);
 
-        // Subtle scute seam grooves
-        ring_seam = exp(-120.0 * (u - 0.42) * (u - 0.42)) + exp(-120.0 * (u - 0.80) * (u - 0.80));
-        rad_seam = exp(-40.0 * sin(theta * 5.0) * sin(theta * 5.0)) * smoothstep(0.15, 0.40, u);
-        seam = clamp(ring_seam + rad_seam * 0.7, 0.0, 1.0) * (1.0 - smoothstep(0.88, 1.0, u));
+        // Crisp thin scute seams: central vertebral row + lateral costal rows + marginal ring
+        marginal_seam = exp(-420.0 * (u - 0.85) * (u - 0.85));
+        mid_ring_seam = exp(-360.0 * (u - 0.46) * (u - 0.46)) * (1.0 - smoothstep(0.72, 0.86, u));
+        costal_a = exp(-280.0 * sin(z * 2.55 + abs(x) * 0.65) * sin(z * 2.55 + abs(x) * 0.65)) * smoothstep(0.24, 0.44, u) * (1.0 - smoothstep(0.80, 0.88, u));
+        vert_side = exp(-300.0 * (abs(x) - 0.42 - 0.06 * sin(z * 2.55)) * (abs(x) - 0.42 - 0.06 * sin(z * 2.55))) * (1.0 - smoothstep(0.75, 0.86, u));
+        marg_ticks = exp(-140.0 * sin(theta * 11.0) * sin(theta * 11.0)) * smoothstep(0.85, 0.92, u);
+        seam = clamp(marginal_seam + mid_ring_seam + costal_a + vert_side + marg_ticks * 0.75, 0.0, 1.0);
 
-        y = 0.62 * dome + rim_flare + keel - 0.025 * seam - 0.04 * smoothstep(0.92, 1.0, u);
+        y = 0.64 * dome + rim_lip + keel - 0.015 * seam;
 
-        // Tortoiseshell olive-chestnut & amber marbling with dark seams
-        marbling = 0.5 + 0.5 * sin(x * 6.5 + sin(z * 4.5) * 1.8) * cos(z * 5.2 - x * 3.0);
-        amber = smoothstep(0.35, 0.85, marbling);
-        rim_gold = smoothstep(0.80, 0.98, u);
+        // Rich linear-space burnt-amber & chestnut tortoiseshell with sunburst mottling
+        sunburst = 0.5 + 0.5 * sin(x * 7.5 + sin(z * 5.0) * 1.4) * cos(z * 6.0 - abs(x) * 4.5);
+        gold_patch = smoothstep(0.25, 0.85, sunburst);
+        center_glow = (1.0 - u * 0.55);
 
-        col_r = lerp(0.24, 0.54, amber);
-        col_g = lerp(0.26, 0.36, amber);
-        col_b = lerp(0.12, 0.14, amber);
+        col_r = lerp(0.28, 0.58, gold_patch * center_glow);
+        col_g = lerp(0.06, 0.19, gold_patch * center_glow);
+        col_b = lerp(0.01, 0.03, gold_patch * center_glow);
 
-        col_r = lerp(col_r, 0.58, rim_gold * 0.65);
-        col_g = lerp(col_g, 0.50, rim_gold * 0.65);
-        col_b = lerp(col_b, 0.24, rim_gold * 0.65);
+        // Darker mahogany shading near outer scute edges
+        col_r = col_r * lerp(1.0, 0.68, smoothstep(0.65, 0.95, u));
+        col_g = col_g * lerp(1.0, 0.62, smoothstep(0.65, 0.95, u));
 
-        col_r = lerp(col_r, 0.10, seam * 0.85);
-        col_g = lerp(col_g, 0.10, seam * 0.85);
-        col_b = lerp(col_b, 0.06, seam * 0.85);
+        // Thin cream-tan scute seam lines
+        col_r = lerp(col_r, 0.68, seam * 0.85);
+        col_g = lerp(col_g, 0.54, seam * 0.85);
+        col_b = lerp(col_b, 0.38, seam * 0.85);
 
         (
             position: (x: x, y: y, z: z),
@@ -115,63 +185,69 @@ fn carapace() -> Surface {
     })
 }
 
-// --- Plastron (Cream-Ochre Underside Shell) ---
+// --- Plastron (Pale Cream-Sand Underside with Dark Bridge Mottling) ---
 fn plastron() -> Surface {
-    gridmesh(res_u: 28, res_v: 56, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 32, res_v: 60, eval_point: fn(u: float, v: float) -> Vertex {
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
 
-        taper = 1.0 - 0.24 * smoothstep(0.1, -1.0, st);
-        x = u * 1.44 * ct * taper;
-        z = u * 1.80 * st * taper;
+        taper = 1.0 - 0.28 * smoothstep(0.05, -1.0, st);
+        x = u * 1.32 * ct * taper;
+        z = u * 1.78 * st * taper;
 
-        belly = 0.26 * sqrt(max_f(0.0, 1.0 - u * u * 0.95));
-        y = -belly;
+        belly = 0.24 * sqrt(max_f(0.0, 1.0 - u * u * 0.94));
+        y = -belly - 0.02;
 
-        // Subtle longitudinal & transverse plastron seams
+        // Subtle dark blotches along the lateral bridge (visible under the rim in turtle.webp)
+        bridge_blotch = smoothstep(0.55, 0.88, u) * smoothstep(0.45, 0.85, sin(z * 8.0 + x * 4.0));
         seam_mid = exp(-120.0 * x * x) * (1.0 - smoothstep(0.75, 1.0, u));
-        seam_lat = exp(-90.0 * sin(z * 3.8) * sin(z * 3.8)) * (1.0 - smoothstep(0.70, 1.0, u));
-        seam = clamp(seam_mid + seam_lat * 0.7, 0.0, 1.0);
+
+        col_r = lerp(0.92, 0.34, bridge_blotch * 0.55);
+        col_g = lerp(0.88, 0.28, bridge_blotch * 0.55);
+        col_b = lerp(0.76, 0.18, bridge_blotch * 0.55);
+
+        col_r = lerp(col_r, 0.68, seam_mid * 0.4);
+        col_g = lerp(col_g, 0.62, seam_mid * 0.4);
+        col_b = lerp(col_b, 0.48, seam_mid * 0.4);
 
         (
             position: (x: x, y: y, z: z),
-            color: (
-                r: lerp(0.86, 0.58, seam * 0.65),
-                g: lerp(0.78, 0.50, seam * 0.65),
-                b: lerp(0.54, 0.34, seam * 0.65),
-            ),
+            color: (r: col_r, g: col_g, b: col_b),
         )
     })
 }
 
-// --- Neck & Sculpted Head ---
-fn head_and_neck() -> Surface {
+// --- Neck & Sculpted Head with Polygonal Dark-Brown/Cream Scales ---
+fn head_and_neck(seed: int) -> Surface {
     curve = spline([
-        (x: 0.0, y: 0.06, z: 1.40),
-        (x: 0.0, y: 0.10, z: 1.82),
-        (x: 0.0, y: 0.22, z: 2.22),
-        (x: 0.0, y: 0.25, z: 2.68),
-        (x: 0.0, y: 0.18, z: 2.94),
+        (x: 0.0, y: 0.04, z: 1.38),
+        (x: 0.0, y: 0.12, z: 1.78),
+        (x: 0.0, y: 0.28, z: 2.18),
+        (x: 0.0, y: 0.34, z: 2.62),
+        (x: 0.0, y: 0.26, z: 2.90),
     ]);
 
-    gridmesh(res_u: 52, res_v: 24, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 64, res_v: 36, eval_point: fn(u: float, v: float) -> Vertex {
         f = upright_frame(curve, u);
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
 
-        // Neck (u < 0.52) -> Head skull (0.52..0.85) -> Rounded beak snout (0.85..1.0)
-        neck_r = 0.24 - 0.03 * sin(u * pi * 2.0);
+        // Neck folds near base, muscular neck, rounded skull, hooked beak snout
+        neck_fold = 1.0 + 0.04 * sin(u * 65.0) * smoothstep(0.45, 0.10, u);
+        neck_r = (0.25 - 0.02 * sin(u * pi * 2.0)) * neck_fold;
         skull_flare = 0.14 * bump(u, 0.72, 0.14);
         snout_u = clamp((u - 0.74) / 0.26, 0.0, 1.0);
         snout_taper = sqrt(max_f(0.0, 1.0 - snout_u * snout_u));
 
-        rx = (neck_r + skull_flare) * (1.0 - 0.35 * snout_u) * snout_taper;
-        ry = (neck_r * 0.90 + skull_flare * 0.85) * (1.0 - 0.30 * snout_u) * snout_taper;
+        // Subtle orbital brow ridge above eyes (u ~ 0.72, st > 0.25)
+        brow = 0.035 * bump(u, 0.72, 0.08) * smoothstep(0.15, 0.55, st) * smoothstep(0.90, 0.50, abs(ct));
 
-        // Slight hooked beak dip at the very front
-        beak_dip = -0.05 * smoothstep(0.85, 1.0, u);
+        rx = (neck_r + skull_flare) * (1.0 - 0.32 * snout_u) * snout_taper;
+        ry = (neck_r * 0.92 + skull_flare * 0.85 + brow) * (1.0 - 0.28 * snout_u) * snout_taper;
+
+        beak_dip = -0.055 * smoothstep(0.84, 1.0, u);
         pos = add3(
             f.position,
             add3(
@@ -180,21 +256,27 @@ fn head_and_neck() -> Surface {
             ),
         );
 
-        // Olive-sage dorsal skin with darker scale spots, cream jaw/throat
-        dorsal = smoothstep(-0.25, 0.30, st);
-        spots = 0.5 + 0.5 * sin(u * 42.0 + ct * 7.0) * cos(u * 35.0 - st * 6.0);
-        spot_mask = smoothstep(0.62, 0.88, spots) * dorsal;
+        // Voronoi polygonal scales on cheek & crown, cream chin & throat
+        cell = voronoi2d(u * 16.0, theta * 3.2, seed + 10);
+        scale_plate = smoothstep(0.025, 0.085, cell.edge);
+        dorsal = smoothstep(-0.20, 0.22, st);
 
-        base_r = lerp(0.80, 0.36, dorsal);
-        base_g = lerp(0.76, 0.44, dorsal);
-        base_b = lerp(0.56, 0.26, dorsal);
+        // Deep espresso-brown scale centers with thin cream webbing
+        scale_r = lerp(0.66, 0.06 + cell.hash * 0.04, scale_plate);
+        scale_g = lerp(0.58, 0.025 + cell.hash * 0.02, scale_plate);
+        scale_b = lerp(0.44, 0.012 + cell.hash * 0.01, scale_plate);
+
+        // Smooth pale cream-sage chin & underside of neck
+        chin_r = 0.64;
+        chin_g = 0.62;
+        chin_b = 0.52;
 
         (
             position: pos,
             color: (
-                r: lerp(base_r, 0.16, spot_mask * 0.7),
-                g: lerp(base_g, 0.22, spot_mask * 0.7),
-                b: lerp(base_b, 0.12, spot_mask * 0.7),
+                r: lerp(chin_r, scale_r, dorsal),
+                g: lerp(chin_g, scale_g, dorsal),
+                b: lerp(chin_b, scale_b, dorsal),
             ),
         )
     })
@@ -209,66 +291,73 @@ fn eye_sphere(radius: float) -> Surface {
         y = radius * cos(phi);
         z = radius * sin_p * sin(theta);
 
-        // Dark glossy iris with warm amber rim
         rim = smoothstep(0.45, 0.85, abs(cos(phi)));
         (
             position: (x: x, y: y, z: z),
             color: (
-                r: lerp(0.06, 0.28, rim),
-                g: lerp(0.05, 0.22, rim),
-                b: lerp(0.04, 0.10, rim),
+                r: lerp(0.04, 0.24, rim),
+                g: lerp(0.04, 0.18, rim),
+                b: lerp(0.05, 0.10, rim),
             ),
         )
     })
 }
 
-// --- Hydrofoil Flipper (used for front paddles and rear rudders) ---
+// --- Swept Hydrofoil Flipper with Voronoi Polygonal Scales ---
 fn flipper_mesh(
     side: float,
     length: float,
     max_chord: float,
     sweep_back: float,
+    drop_y: float,
     arch_y: float,
-    res_u: int
+    res_u: int,
+    res_v: int,
+    seed: int
 ) -> Surface {
-    gridmesh(res_u: res_u, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
 
-        // Spanwise coordinate u in [0, 1]: shoulder -> paddle tip
-        // Swept hydrofoil centerline
-        span_x = side * u * length;
-        center_z = -sweep_back * (u * u * 0.85 + 0.15 * u);
-        center_y = arch_y * sin(u * pi * 0.85) - 0.18 * u * u;
+        // Sweeping downward & backward swimming arc
+        span_x = side * u * length * (1.0 - 0.18 * u * u);
+        center_z = -sweep_back * (u * u * 0.82 + 0.18 * u);
+        center_y = arch_y * sin(u * pi * 0.7) - drop_y * (u * u * 0.85 + 0.15 * u);
 
-        // Airfoil-like chord & thickness profile
-        chord = max_chord * sin(clamp(u * 0.82 + 0.18, 0.0, 1.0) * pi) * (1.0 - 0.35 * u);
-        // Pinched trailing edge, rounded leading edge
-        chord_u = ct;
-        thick = 0.11 * (1.0 - 0.78 * u) * sqrt(max_f(0.0, 1.0 - u * 0.92));
+        // Airfoil chord with subtle scalloped leading-edge notches
+        scallop = 1.0 + 0.04 * sin(u * pi * 10.0) * smoothstep(0.15, 0.4, u) * smoothstep(0.95, 0.6, u);
+        chord = max_chord * sin(clamp(u * 0.82 + 0.18, 0.0, 1.0) * pi) * (1.0 - 0.30 * u) * scallop;
+        thick = 0.11 * (1.0 - 0.76 * u) * sqrt(max_f(0.0, 1.0 - u * 0.90));
 
-        // Tip collapses cleanly at u = 1.0
+        // Bank/tilt the flipper slightly so dorsal face catches the light
         tip_collapse = smoothstep(1.0, 0.94, u);
-        z = center_z + chord_u * chord * tip_collapse;
-        y = center_y + st * thick * tip_collapse;
+        local_chord = ct * chord * tip_collapse;
+        local_thick = st * thick * tip_collapse;
+
+        bank = 0.32 * smoothstep(0.1, 0.8, u);
+        cb = cos(bank);
+        sb = sin(bank);
+
+        z = center_z + local_chord * cb - local_thick * sb;
+        y = center_y + local_chord * sb + local_thick * cb;
         x = span_x;
 
-        // Mottled olive-brown dorsal scales, pale cream underside
-        dorsal = smoothstep(-0.15, 0.35, st);
-        scale_pat = 0.5 + 0.5 * sin(u * 26.0 + chord_u * 6.0) * cos(u * 20.0 - chord_u * 5.0);
-        dark_patch = smoothstep(0.55, 0.85, scale_pat) * dorsal;
+        // Voronoi polygonal scales on dorsal face, pale cream underside
+        cell = voronoi2d(u * 11.0, ct * 4.5, seed);
+        scale_plate = smoothstep(0.025, 0.085, cell.edge);
+        dorsal = smoothstep(-0.15, 0.25, st);
 
-        dorsal_r = lerp(0.38, 0.18, dark_patch);
-        dorsal_g = lerp(0.44, 0.22, dark_patch);
-        dorsal_b = lerp(0.26, 0.13, dark_patch);
+        scale_r = lerp(0.66, 0.055 + cell.hash * 0.04, scale_plate);
+        scale_g = lerp(0.58, 0.022 + cell.hash * 0.02, scale_plate);
+        scale_b = lerp(0.44, 0.010 + cell.hash * 0.01, scale_plate);
 
         (
             position: (x: x, y: y, z: z),
             color: (
-                r: lerp(0.82, dorsal_r, dorsal),
-                g: lerp(0.76, dorsal_g, dorsal),
-                b: lerp(0.56, dorsal_b, dorsal),
+                r: lerp(0.66, scale_r, dorsal),
+                g: lerp(0.62, scale_g, dorsal),
+                b: lerp(0.52, scale_b, dorsal),
             ),
         )
     })
@@ -277,14 +366,14 @@ fn flipper_mesh(
 // --- Short Tapered Tail ---
 fn tail_mesh() -> Surface {
     curve = spline([
-        (x: 0.0, y: 0.02,  z: -1.35),
-        (x: 0.0, y: -0.02, z: -1.62),
-        (x: 0.0, y: -0.05, z: -1.92),
+        (x: 0.0, y: 0.02,  z: -1.38),
+        (x: 0.0, y: -0.02, z: -1.65),
+        (x: 0.0, y: -0.04, z: -1.94),
     ]);
     gridmesh(res_u: 14, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
-        r = 0.13 * (1.0 - u);
+        r = 0.12 * (1.0 - u);
         offset = add3(
             scale3(f.normal, cos(theta) * r),
             scale3(f.binormal, sin(theta) * r),
@@ -292,15 +381,15 @@ fn tail_mesh() -> Surface {
         (
             position: add3(f.position, offset),
             color: (
-                r: lerp(0.34, 0.22, u),
-                g: lerp(0.40, 0.26, u),
-                b: lerp(0.24, 0.16, u),
+                r: lerp(0.42, 0.24, u),
+                g: lerp(0.32, 0.16, u),
+                b: lerp(0.20, 0.10, u),
             ),
         )
     })
 }
 
-fn flipper_frame(px: float, py: float, pz: float) -> Frame {
+fn place_frame(px: float, py: float, pz: float) -> Frame {
     (
         position: (x: px, y: py, z: pz),
         tangent: (x: 0.0, y: 1.0, z: 0.0),
@@ -312,34 +401,46 @@ fn flipper_frame(px: float, py: float, pz: float) -> Frame {
 
 // --- Assembly ---
 fn main(seed: int) -> Surface {
-    shell_top = carapace();
+    shell_top = carapace(seed);
     shell_bot = plastron();
-    neck_head = head_and_neck();
+    neck_head = head_and_neck(seed);
     tail = tail_mesh();
 
     // Eyes placed symmetrically on the head
-    eye = eye_sphere(radius: 0.075);
-    eye_l = place(model: eye, on: flipper_frame(-0.33, 0.31, 2.58));
-    eye_r = place(model: eye, on: flipper_frame(0.33, 0.31, 2.58));
+    eye = eye_sphere(radius: 0.072);
+    eye_l = place(model: eye, on: place_frame(-0.33, 0.40, 2.54));
+    eye_r = place(model: eye, on: place_frame(0.33, 0.40, 2.54));
 
-    // Front sweeping hydrofoil flippers
+    // Front sweeping downward swimming flippers
     front_l = place(
-        model: flipper_mesh(side: -1.0, length: 2.05, max_chord: 0.42, sweep_back: 1.15, arch_y: 0.22, res_u: 32),
-        on: flipper_frame(-1.05, 0.02, 0.95),
+        model: flipper_mesh(
+            side: -1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
+            drop_y: 0.85, arch_y: 0.15, res_u: 44, res_v: 28, seed: seed + 20,
+        ),
+        on: place_frame(-0.98, 0.00, 0.92),
     );
     front_r = place(
-        model: flipper_mesh(side: 1.0, length: 2.05, max_chord: 0.42, sweep_back: 1.15, arch_y: 0.22, res_u: 32),
-        on: flipper_frame(1.05, 0.02, 0.95),
+        model: flipper_mesh(
+            side: 1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
+            drop_y: 0.85, arch_y: 0.15, res_u: 44, res_v: 28, seed: seed + 30,
+        ),
+        on: place_frame(0.98, 0.00, 0.92),
     );
 
-    // Rear steering flippers
+    // Rear broad steering paddles
     rear_l = place(
-        model: flipper_mesh(side: -1.0, length: 0.95, max_chord: 0.28, sweep_back: 0.72, arch_y: 0.05, res_u: 20),
-        on: flipper_frame(-0.72, -0.02, -1.15),
+        model: flipper_mesh(
+            side: -1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 20, seed: seed + 40,
+        ),
+        on: place_frame(-0.68, -0.02, -1.18),
     );
     rear_r = place(
-        model: flipper_mesh(side: 1.0, length: 0.95, max_chord: 0.28, sweep_back: 0.72, arch_y: 0.05, res_u: 20),
-        on: flipper_frame(0.72, -0.02, -1.15),
+        model: flipper_mesh(
+            side: 1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 20, seed: seed + 50,
+        ),
+        on: place_frame(0.68, -0.02, -1.18),
     );
 
     combine([

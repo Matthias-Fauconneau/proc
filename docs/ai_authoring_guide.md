@@ -137,7 +137,7 @@ Geometry builtins expect structurally compatible records (you may alias these un
 
 ```ulam
 type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float); // RGB components in [0.0, 1.0]
+type Color  = (r: float, g: float, b: float); // Linear RGB components in [0.0, 1.0] (glTF COLOR_0)
 type Vertex = (position: Vec3, color: Color);
 type Frame  = (
     position: Vec3, // World-space origin
@@ -224,7 +224,7 @@ If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the
 ### GLB Output Conventions
 
 - **Format:** glTF 2.0 binary (`.glb`) containing `POSITION`, `COLOR_0`, and triangle `indices`.
-- **Vertex colors:** Driven directly by the `color: (r, g, b)` field of the `Vertex` records returned to `gridmesh`.
+- **Vertex colors (Linear RGB):** Driven directly by the `color: (r, g, b)` field of the `Vertex` records returned to `gridmesh` and written raw as `VEC3` `f32` into `COLOR_0`. Per the glTF 2.0 specification, `COLOR_0` is **linear RGB**, not sRGB — so mid-tones around `0.5` appear much brighter (`~0.73` in sRGB) than sRGB hex/0–255 values. For rich darks and saturated tones, use lower linear values (e.g. `0.02–0.08` for deep browns/blacks, `0.15–0.45` for saturated mid-tones) or convert sRGB components via `c * c` (approximate gamma `2.0`).
 - **Material:** Single PBR material with `doubleSided: true`, `roughnessFactor: 0.6`, `metallicFactor: 0.0`. Open thin surfaces (leaves, ribbons, petals, fins) render cleanly from both sides.
 
 ## Idiomatic Script Anatomy
@@ -323,6 +323,7 @@ fn main(seed: int) -> Surface {
 - Always include an `else { ... }` branch on `if` expressions.
 - Do not call non-existent builtins like `clamp`, `pow`, `translate`, or `rotate_z` — write small helper functions or use `place(model, on: frame)`.
 - Omit trailing commas on multi-line `fn(...)` parameter lists (e.g. write `b: int\n)` rather than `b: int,\n)`).
+- Remember `color: (r, g, b)` is **linear RGB** (glTF `COLOR_0`); if colors look washed out or pastel, square sRGB values (`c * c`) or lower mid-tone values.
 
 ### Visual Inspection & Feedback Loop
 
