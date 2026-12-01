@@ -109,7 +109,7 @@ Error[E0115]: Function `leaf_vertex` returned value of unexpected type
 ```fish
 git clone https://github.com/Matthias-Fauconneau/ulam.git
 cd ulam
-cargo run -- examples/triptych.ulam examples/triptych.glb
+cargo run --release -- examples/triptych.ulam examples/triptych.glb
 ```
 
 If `output.glb` is omitted, the compiler outputs `<input>.glb` next to the source file.

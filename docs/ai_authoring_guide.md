@@ -218,7 +218,7 @@ A script's entry point is `main` returning a `Surface`. Both forms are valid:
 Arguments are positional:
 
 ```fish
-cargo run -- <input.ulam> [output.glb]
+cargo run --release -- <input.ulam> [output.glb]
 ```
 
 If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the source file.
