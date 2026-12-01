@@ -335,6 +335,12 @@ Render exported `.glb` models directly with `glbviewer` to inspect geometry, pro
 glbviewer --output preview.png --size 1280x960 --view iso model.glb
 ```
 
+You can also pass `--uv-grid` to `glbviewer` to overlay a UV checker/grid and spot UV stretching, pole pinches, or wrap seams:
+
+```fish
+glbviewer --uv-grid --output uv_check.png --size 1280x960 --view iso model.glb
+```
+
 When running the compiler in an automated generation or VLM critique loop:
 1. Pipe Ariadne compiler diagnostics back to the model — errors provide dual-span annotations pointing to both the expected type site and the offending expression, plus typo suggestions for identifiers and named arguments.
 2. Render the resulting `.glb` with `glbviewer --output ... --view ...` and feed the image to a VLM to catch geometric artifacts (kinks, pinched poles, intersecting parts, or scale imbalances).

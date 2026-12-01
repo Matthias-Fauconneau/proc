@@ -68,47 +68,57 @@ fn upright_frame(curve: Spline, t: float) -> Frame {
 
 // --- Carapace (Warm Amber-Chestnut Dome with Polygonal Scutes & Cream Seams) ---
 fn carapace(seed: int) -> Surface {
-    gridmesh(res_u: 48, res_v: 72, tex_res: 256, eval_point: fn(u: float, v: float) -> Vertex {
-        theta = v * 2.0 * pi;
-        ct = cos(theta);
-        st = sin(theta);
+    gridmesh(res_u: 56, res_v: 56, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        // Smooth square-to-disk dome parametrization (no pole singularity or UV seam)
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        r2 = dx * dx + dz * dz;
+        r = sqrt(r2);
+        inv_r = if r > 0.000001 { 1.0 / r } else { 0.0 };
+        ct = if r > 0.000001 { dx * inv_r } else { 1.0 };
+        st = if r > 0.000001 { dz * inv_r } else { 0.0 };
 
         // Elongated sea-turtle heart/teardrop planform (+Z forward, -Z rear)
         taper = 1.0 - 0.28 * smoothstep(0.05, -1.0, st);
         nuchal_notch = 1.0 - 0.08 * exp(-14.0 * (1.0 - st) * (1.0 - st));
         r_scale = taper * nuchal_notch;
 
-        x = u * 1.42 * ct * r_scale;
-        z = u * 1.92 * st * r_scale;
+        x = dx * 1.42 * r_scale;
+        z = dz * 1.92 * r_scale;
 
         // Asymmetric dome: fuller toward front-mid, sloping down toward rear, overhanging rim
-        front_bias = 1.0 + 0.14 * st * (1.0 - u * u);
-        dome = sqrt(max_f(0.0, 1.0 - u * u * 0.94)) * front_bias;
-        rim_lip = 0.04 * smoothstep(0.84, 0.94, u) - 0.09 * smoothstep(0.92, 1.0, u);
-        keel = 0.025 * exp(-25.0 * ct * ct * u * u) * smoothstep(0.10, 0.30, u) * (1.0 - u * u);
+        front_bias = 1.0 + 0.14 * st * (1.0 - r2);
+        dome = sqrt(max_f(0.0, 1.0 - r2 * 0.94)) * front_bias;
+        rim_lip = 0.04 * smoothstep(0.84, 0.94, r) - 0.09 * smoothstep(0.92, 1.0, r);
+        keel = 0.025 * exp(-25.0 * ct * ct * r2) * smoothstep(0.10, 0.30, r) * (1.0 - r2);
 
         // Crisp thin scute seams: central vertebral row + lateral costal rows + marginal ring
-        marginal_seam = exp(-700.0 * (u - 0.85) * (u - 0.85));
-        mid_ring_seam = exp(-600.0 * (u - 0.46) * (u - 0.46)) * (1.0 - smoothstep(0.72, 0.86, u));
-        costal_a = exp(-520.0 * sin(z * 2.55 + abs(x) * 0.65) * sin(z * 2.55 + abs(x) * 0.65)) * smoothstep(0.24, 0.44, u) * (1.0 - smoothstep(0.80, 0.88, u));
-        vert_side = exp(-550.0 * (abs(x) - 0.42 - 0.06 * sin(z * 2.55)) * (abs(x) - 0.42 - 0.06 * sin(z * 2.55))) * (1.0 - smoothstep(0.75, 0.86, u));
-        marg_ticks = exp(-280.0 * sin(theta * 11.0) * sin(theta * 11.0)) * smoothstep(0.85, 0.92, u);
-        seam = clamp(marginal_seam + mid_ring_seam + costal_a + vert_side + marg_ticks * 0.75, 0.0, 1.0);
+        marginal_seam = exp(-700.0 * (r - 0.85) * (r - 0.85));
+        mid_ring_seam = exp(-600.0 * (r - 0.46) * (r - 0.46)) * (1.0 - smoothstep(0.72, 0.86, r));
+        costal_a = exp(-520.0 * sin(z * 2.55 + abs(x) * 0.65) * sin(z * 2.55 + abs(x) * 0.65)) * smoothstep(0.24, 0.44, r) * (1.0 - smoothstep(0.80, 0.88, r));
+        vert_side = exp(-550.0 * (abs(x) - 0.42 - 0.06 * sin(z * 2.55)) * (abs(x) - 0.42 - 0.06 * sin(z * 2.55))) * (1.0 - smoothstep(0.75, 0.86, r));
+        // Angular ticks on marginal ring without polar theta wrap discontinuity
+        s11 = sin(11.0 * (dx * 1.2 + dz * 0.7)) * cos(11.0 * (dz * 1.2 - dx * 0.7));
+        marg_ticks = exp(-90.0 * s11 * s11) * smoothstep(0.85, 0.92, r);
+        seam = clamp(marginal_seam + mid_ring_seam + costal_a + vert_side + marg_ticks * 0.65, 0.0, 1.0);
 
         y = 0.64 * dome + rim_lip + keel - 0.015 * seam;
 
         // Rich linear-space burnt-amber & chestnut tortoiseshell with sunburst mottling
         sunburst = 0.5 + 0.5 * sin(x * 7.5 + sin(z * 5.0) * 1.4) * cos(z * 6.0 - abs(x) * 4.5);
         gold_patch = smoothstep(0.25, 0.85, sunburst);
-        center_glow = (1.0 - u * 0.55);
+        center_glow = (1.0 - r * 0.55);
 
         col_r = lerp(0.28, 0.58, gold_patch * center_glow);
         col_g = lerp(0.06, 0.19, gold_patch * center_glow);
         col_b = lerp(0.01, 0.03, gold_patch * center_glow);
 
         // Darker mahogany shading near outer scute edges
-        col_r = col_r * lerp(1.0, 0.68, smoothstep(0.65, 0.95, u));
-        col_g = col_g * lerp(1.0, 0.62, smoothstep(0.65, 0.95, u));
+        col_r = col_r * lerp(1.0, 0.68, smoothstep(0.65, 0.95, r));
+        col_g = col_g * lerp(1.0, 0.62, smoothstep(0.65, 0.95, r));
 
         // Thin cream-tan scute seam lines
         col_r = lerp(col_r, 0.68, seam * 0.85);
@@ -165,7 +175,7 @@ fn head_and_neck(seed: int) -> Surface {
         (x: 0.0, y: 0.26, z: 2.90),
     ]);
 
-    gridmesh(res_u: 52, res_v: 28, tex_res: 256, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 52, res_v: 28, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         f = upright_frame(curve, u);
         theta = v * 2.0 * pi;
         ct = cos(theta);
@@ -353,14 +363,14 @@ fn main(seed: int) -> Surface {
     front_l = place(
         model: flipper_mesh(
             side: -1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
-            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 256, seed: seed + 20,
+            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 128, seed: seed + 20,
         ),
         on: place_frame(-0.98, 0.00, 0.92),
     );
     front_r = place(
         model: flipper_mesh(
             side: 1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
-            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 256, seed: seed + 30,
+            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 128, seed: seed + 30,
         ),
         on: place_frame(0.98, 0.00, 0.92),
     );
@@ -369,14 +379,14 @@ fn main(seed: int) -> Surface {
     rear_l = place(
         model: flipper_mesh(
             side: -1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
-            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 192, seed: seed + 40,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 96, seed: seed + 40,
         ),
         on: place_frame(-0.68, -0.02, -1.18),
     );
     rear_r = place(
         model: flipper_mesh(
             side: 1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
-            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 192, seed: seed + 50,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 96, seed: seed + 50,
         ),
         on: place_frame(0.68, -0.02, -1.18),
     );
