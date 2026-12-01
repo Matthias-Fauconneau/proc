@@ -1,5 +1,5 @@
 // Procedural Green Sea Turtle (modeled after examples/turtle.webp)
-// Uses pure-ulam 2D Voronoi cellular math for polygonal scales & scutes,
+// Uses native 3D `worley` cellular noise for polygonal scales,
 // swept downward swimming flippers, overhanging carapace rim, and sculpted head.
 
 type Vec3   = (x: float, y: float, z: float);
@@ -36,8 +36,6 @@ fn bump(x: float, center: float, width: float) -> float {
     exp(-d * d)
 }
 
-fn floor_i(x: float) -> int = int(x + 10000.0) - 10000;
-
 fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
 
 fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
@@ -66,67 +64,6 @@ fn upright_frame(curve: Spline, t: float) -> Frame {
         binormal: up,
         scale: (x: 1.0, y: 1.0, z: 1.0),
     )
-}
-
-// --- Pure-Ulam 2D Voronoi Cellular Distance (d2 - d1 edge metric + cell hash) ---
-type CellHit = (edge: float, d1: float, hash: float);
-
-fn voronoi_cell_dist(px: float, py: float, cx: int, cy: int, seed: int) -> float {
-    fx = cx + 0.15 + rand(seed, cx, cy, 1) * 0.70;
-    fy = cy + 0.15 + rand(seed, cx, cy, 2) * 0.70;
-    dx = px - fx;
-    dy = py - fy;
-    sqrt(dx * dx + dy * dy)
-}
-
-fn voronoi2d(px: float, py: float, seed: int) -> CellHit {
-    ix = floor_i(px);
-    iy = floor_i(py);
-
-    // Evaluate 3x3 neighborhood
-    c00 = voronoi_cell_dist(px, py, ix - 1, iy - 1, seed);
-    c10 = voronoi_cell_dist(px, py, ix,     iy - 1, seed);
-    c20 = voronoi_cell_dist(px, py, ix + 1, iy - 1, seed);
-    c01 = voronoi_cell_dist(px, py, ix - 1, iy,     seed);
-    c11 = voronoi_cell_dist(px, py, ix,     iy,     seed);
-    c21 = voronoi_cell_dist(px, py, ix + 1, iy,     seed);
-    c02 = voronoi_cell_dist(px, py, ix - 1, iy + 1, seed);
-    c12 = voronoi_cell_dist(px, py, ix,     iy + 1, seed);
-    c22 = voronoi_cell_dist(px, py, ix + 1, iy + 1, seed);
-
-    // Track smallest (d1) and second smallest (d2)
-    d1 = 99.0;
-    d2 = 99.0;
-
-    // Unrolled min-2 updates
-    d2 = if c00 < d1 { d1 } else if c00 < d2 { c00 } else { d2 };
-    d1 = min_f(d1, c00);
-
-    d2 = if c10 < d1 { d1 } else if c10 < d2 { c10 } else { d2 };
-    d1 = min_f(d1, c10);
-
-    d2 = if c20 < d1 { d1 } else if c20 < d2 { c20 } else { d2 };
-    d1 = min_f(d1, c20);
-
-    d2 = if c01 < d1 { d1 } else if c01 < d2 { c01 } else { d2 };
-    d1 = min_f(d1, c01);
-
-    d2 = if c11 < d1 { d1 } else if c11 < d2 { c11 } else { d2 };
-    d1 = min_f(d1, c11);
-
-    d2 = if c21 < d1 { d1 } else if c21 < d2 { c21 } else { d2 };
-    d1 = min_f(d1, c21);
-
-    d2 = if c02 < d1 { d1 } else if c02 < d2 { c02 } else { d2 };
-    d1 = min_f(d1, c02);
-
-    d2 = if c12 < d1 { d1 } else if c12 < d2 { c12 } else { d2 };
-    d1 = min_f(d1, c12);
-
-    d2 = if c22 < d1 { d1 } else if c22 < d2 { c22 } else { d2 };
-    d1 = min_f(d1, c22);
-
-    (edge: d2 - d1, d1: d1, hash: rand(seed, ix, iy, 3))
 }
 
 // --- Carapace (Warm Amber-Chestnut Dome with Polygonal Scutes & Cream Seams) ---
@@ -256,8 +193,8 @@ fn head_and_neck(seed: int) -> Surface {
             ),
         );
 
-        // Voronoi polygonal scales on cheek & crown, cream chin & throat
-        cell = voronoi2d(u * 16.0, theta * 3.2, seed + 10);
+        // Native 3D Worley polygonal scales on cheek & crown, cream chin & throat
+        cell = worley(seed + 10, pos.x * 9.5, pos.y * 9.5, pos.z * 9.5);
         scale_plate = smoothstep(0.025, 0.085, cell.edge);
         dorsal = smoothstep(-0.20, 0.22, st);
 
@@ -343,8 +280,8 @@ fn flipper_mesh(
         y = center_y + local_chord * sb + local_thick * cb;
         x = span_x;
 
-        // Voronoi polygonal scales on dorsal face, pale cream underside
-        cell = voronoi2d(u * 11.0, ct * 4.5, seed);
+        // Native 3D Worley polygonal scales on dorsal face, pale cream underside
+        cell = worley(seed, x * 6.5, y * 6.5, z * 6.5);
         scale_plate = smoothstep(0.025, 0.085, cell.edge);
         dorsal = smoothstep(-0.15, 0.25, st);
 

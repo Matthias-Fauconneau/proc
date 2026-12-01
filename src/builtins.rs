@@ -96,6 +96,29 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 	register_core_builtins(env);
 
 	// --- Spatial Hash ---
+	#[inline]
+	fn hash_u64(seed: u64, x: i64, y: i64, z: i64) -> u64 {
+		// 64-bit primes for coordinate mixing
+		const P1: u64 = 0x9e3779b97f4a7c15;
+		const P2: u64 = 0xbf58476d1ce4e5b9;
+		const P3: u64 = 0x94d049bb133111eb;
+		const P4: u64 = 0xbf58476d1ce4e5b9;
+
+		let mut h = seed.wrapping_mul(P1);
+		h ^= (x as u64).wrapping_mul(P2);
+		h = (h ^ (h >> 30)).wrapping_mul(P3);
+		h ^= (y as u64).wrapping_mul(P4);
+		h = (h ^ (h >> 27)).wrapping_mul(P1);
+		h ^= (z as u64).wrapping_mul(P2);
+		h = (h ^ (h >> 31)).wrapping_mul(P3);
+		h ^ (h >> 33)
+	}
+
+	#[inline]
+	fn hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
+		(hash_u64(seed, x, y, z) >> 11) as f64 / ((1u64 << 53) as f64) // [0.0, 1.0)
+	}
+
 	simple_register(
 		env,
 		"rand",
@@ -123,28 +146,115 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 		],
 		f32::expected_type(),
 		move |_, [seed, x, y, z]: [&EvaluatedArg<'t>; 4]| {
-			#[inline]
-			fn hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
-				// 64-bit primes for coordinate mixing
-				const P1: u64 = 0x9e3779b97f4a7c15;
-				const P2: u64 = 0xbf58476d1ce4e5b9;
-				const P3: u64 = 0x94d049bb133111eb;
-				const P4: u64 = 0xbf58476d1ce4e5b9;
-
-				let mut h = seed.wrapping_mul(P1);
-				h ^= (x as u64).wrapping_mul(P2);
-				h = (h ^ (h >> 30)).wrapping_mul(P3);
-				h ^= (y as u64).wrapping_mul(P4);
-				h = (h ^ (h >> 27)).wrapping_mul(P1);
-				h ^= (z as u64).wrapping_mul(P2);
-				h = (h ^ (h >> 31)).wrapping_mul(P3);
-				h ^= h >> 33;
-
-				(h >> 11) as f64 / ((1u64 << 53) as f64) // [0.0, 1.0)
-			}
 			Ok(Value::Float(
 				hash_coords(seed.as_uint()?, x.as_int()?, y.as_int()?, z.as_int()?) as f32
 			))
+		},
+	);
+
+	// --- Cellular / Worley Noise ---
+	let worley_ret_type = Type {
+		kind: TypeKind::Record(vec![
+			("d1", nospan(f32::expected_type())),
+			("d2", nospan(f32::expected_type())),
+			("edge", nospan(f32::expected_type())),
+			("hash", nospan(f32::expected_type())),
+			("id", nospan(i64::expected_type())),
+		]),
+		alias: Some("WorleyCell"),
+	};
+	register(
+		env,
+		"worley",
+		vec![
+			Parameter {
+				name: nospan("seed"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("x"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("y"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("z"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+		],
+		worley_ret_type,
+		move |_, args: &mut Args| {
+			let seed = args.get::<i64>("seed")? as u64;
+			let px = args.get::<f32>("x")?;
+			let py = args.get::<f32>("y")?;
+			let pz_opt = args.named::<f32>("z")?;
+
+			let ix = px.floor() as i64;
+			let iy = py.floor() as i64;
+
+			let mut d1_sq = f32::INFINITY;
+			let mut d2_sq = f32::INFINITY;
+			let mut best_hash = 0u64;
+
+			let mut eval_cell = |cx: i64, cy: i64, cz: i64, pz_val: Option<f32>| {
+				let h_base = hash_u64(seed, cx, cy, cz);
+				let jx = 0.08 + 0.84 * (hash_coords(h_base, 1, 0, 0) as f32);
+				let jy = 0.08 + 0.84 * (hash_coords(h_base, 2, 0, 0) as f32);
+				let dx = px - (cx as f32 + jx);
+				let dy = py - (cy as f32 + jy);
+				let dz = match pz_val {
+					Some(pz) => {
+						let jz = 0.08 + 0.84 * (hash_coords(h_base, 3, 0, 0) as f32);
+						pz - (cz as f32 + jz)
+					},
+					None => 0.0,
+				};
+				let dist_sq = dx * dx + dy * dy + dz * dz;
+				if dist_sq < d1_sq {
+					d2_sq = d1_sq;
+					d1_sq = dist_sq;
+					best_hash = h_base;
+				} else if dist_sq < d2_sq {
+					d2_sq = dist_sq;
+				}
+			};
+
+			if let Some(pz) = pz_opt {
+				let iz = pz.floor() as i64;
+				for dx in -1..=1 {
+					for dy in -1..=1 {
+						for dz in -1..=1 {
+							eval_cell(ix + dx, iy + dy, iz + dz, Some(pz));
+						}
+					}
+				}
+			} else {
+				for dx in -1..=1 {
+					for dy in -1..=1 {
+						eval_cell(ix + dx, iy + dy, 0, None);
+					}
+				}
+			}
+
+			let d1 = d1_sq.sqrt();
+			let d2 = d2_sq.sqrt();
+			let edge = d2 - d1;
+			let cell_id = (best_hash & 0x7fff_ffff_ffff_ffff) as i64;
+			let cell_hash = ((best_hash >> 11) as f64 / ((1u64 << 53) as f64)) as f32;
+
+			Ok(Value::Record(vec![
+				("d1", Value::Float(d1)),
+				("d2", Value::Float(d2)),
+				("edge", Value::Float(edge)),
+				("hash", Value::Float(cell_hash)),
+				("id", Value::Integer(cell_id)),
+			]))
 		},
 	);
 

@@ -41,7 +41,7 @@ Follow the exact language specification:
 
 - Builtins:
   - Math: `sin(x)`, `cos(x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `int(x)`
-  - PRNG: `rand(seed, x, y, z)` -> deterministic `float` in `[0.0, 1.0)`
+  - PRNG & Cellular Noise: `rand(seed, x, y, z)` -> `float` in `[0.0, 1.0)`; `worley(seed, x, y, z?)` -> `(d1, d2, edge, hash, id)`
   - Collections: `range(start, stop)` -> `[int]`
   - Geometry: `gridmesh(res_u, res_v, eval_point)`, `combine(surfaces)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
   - Note: `gridmesh` invokes `eval_point` with named arguments `u` and `v`, so its parameters MUST be named `u` and `v`.
@@ -164,11 +164,12 @@ These functions take positional arguments:
 > [!TIP]
 > Helpers like `clamp`, `lerp`, `smoothstep`, `min`, `max`, or `pow` (via `exp` or repeated multiplication) are not built in — define them as small pure functions in your script.
 
-### Deterministic PRNG
+### Deterministic PRNG & Cellular Noise
 
 | Function | Signature | Description |
 | --- | --- | --- |
 | `rand` | `rand(seed: int, x: int, y: int, z: int) -> float` | Stateless 64-bit spatial hash returning a deterministic value in `[0.0, 1.0)` |
+| `worley` | `worley(seed: int, x: float, y: float, z: float?) -> (d1: float, d2: float, edge: float, hash: float, id: int)` | Deterministic 2D (when `z` is omitted) or 3D Worley/Voronoi cellular noise: nearest (`d1`) and second-nearest (`d2`) feature distances, border distance `edge = d2 - d1`, per-cell `hash` in `[0.0, 1.0)`, and integer `id`. |
 
 All procedural randomness is pure and reproducible across runs and platforms. Vary `(x, y, z)` (e.g. item index, parameter channel, branch level) to obtain independent random values from the same `seed`.
 
