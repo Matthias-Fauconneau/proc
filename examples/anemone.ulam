@@ -1,0 +1,217 @@
+// Procedural Bioluminescent Sea Anemone
+// Demonstrates fluted organic column, sculpted oral disc, and concentric rings
+// of spline-swept tentacles with bioluminescent tip gradients.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+// --- Muscular Basal Column ---
+fn column_stalk() -> Surface {
+    gridmesh(res_u: 56, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        // Flared pedal disc at base (v=0), pinched waist, flared parapet at top (v=1)
+        flare_base = 0.85 * exp(-14.0 * v * v);
+        waist = -0.32 * sin(v * pi);
+        flare_top = 0.35 * v * v * v;
+        flute = 0.09 * sin(theta * 18.0) * smoothstep(0.1, 0.45, v) * smoothstep(1.0, 0.80, v);
+        r = 1.9 + flare_base + waist + flare_top + flute;
+
+        y = v * 3.6;
+
+        // Deep plum-violet base warming to coral-magenta parapet
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: (
+                r: lerp(0.28, 0.72, v) + flute * 0.4,
+                g: lerp(0.08, 0.22, v),
+                b: lerp(0.32, 0.45, v),
+            ),
+        )
+    })
+}
+
+// --- Sculpted Oral Disc & Central Mouth ---
+fn oral_disc() -> Surface {
+    gridmesh(res_u: 56, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        // v = 0 collapses to center; v = 1 meets top of column
+        r = v * 2.25;
+        // Puckered lip around mouth (v ~ 0.18) and shallow bowl
+        mouth_lip = 0.22 * exp(-60.0 * (v - 0.18) * (v - 0.18));
+        radial_groove = 0.04 * sin(theta * 18.0) * smoothstep(0.2, 0.9, v);
+        y = 3.55 - 0.18 * smoothstep(0.0, 0.35, v) + mouth_lip + radial_groove + 0.12 * v * v;
+
+        // Warm amber-coral mouth fading to deep rose-magenta outer disc
+        glow = 1.0 - smoothstep(0.0, 0.45, v);
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: (
+                r: lerp(0.68, 0.96, glow),
+                g: lerp(0.20, 0.62, glow),
+                b: lerp(0.42, 0.35, glow),
+            ),
+        )
+    })
+}
+
+// --- Single Spline-Swept Tentacle ---
+fn tentacle(
+    angle: float,
+    ring_r: float,
+    base_y: float,
+    length: float,
+    outward: float,
+    curl: float,
+    thickness: float,
+    seed: int,
+    ring_id: int,
+    idx: int
+) -> Surface {
+    ca = cos(angle);
+    sa = sin(angle);
+
+    // Deterministic organic sway per tentacle
+    sway_ang = angle + (rand(seed, ring_id, idx, 1) - 0.5) * 0.55;
+    sway_tan = (rand(seed, ring_id, idx, 2) - 0.5) * 0.45;
+    len_var = length * (0.85 + rand(seed, ring_id, idx, 3) * 0.30);
+
+    // Tangent direction for subtle lateral S-wave
+    tx = -sa;
+    tz = ca;
+
+    p0 = (x: ca * ring_r, y: base_y, z: sa * ring_r);
+    p1 = (
+        x: ca * (ring_r + outward * 0.28 * len_var) + tx * sway_tan * 0.2,
+        y: base_y + len_var * (0.45 - 0.08 * curl),
+        z: sa * (ring_r + outward * 0.28 * len_var) + tz * sway_tan * 0.2,
+    );
+    p2 = (
+        x: cos(sway_ang) * (ring_r + outward * 0.72 * len_var) - tx * sway_tan * 0.22,
+        y: base_y + len_var * (0.80 - 0.35 * curl),
+        z: sin(sway_ang) * (ring_r + outward * 0.72 * len_var) - tz * sway_tan * 0.22,
+    );
+    p3 = (
+        x: cos(sway_ang) * (ring_r + outward * 1.08 * len_var),
+        y: base_y + len_var * (0.96 - 0.85 * curl),
+        z: sin(sway_ang) * (ring_r + outward * 1.08 * len_var),
+    );
+
+    curve = spline([p0, p1, p2, p3]);
+
+    gridmesh(res_u: 32, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+
+        // Smooth taper with slightly bulbous nematocyst tip before collapsing at u = 1.0
+        bulb = 1.0 + 0.35 * exp(-90.0 * (u - 0.90) * (u - 0.90));
+        r = thickness * (1.0 - u) * bulb;
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+
+        // Color gradient: magenta base -> coral mid -> bioluminescent cyan-aqua tip
+        mid_t = smoothstep(0.15, 0.65, u);
+        tip_t = smoothstep(0.62, 0.96, u);
+
+        base_r = lerp(0.65, 0.92, mid_t);
+        base_g = lerp(0.18, 0.36, mid_t);
+        base_b = lerp(0.45, 0.62, mid_t);
+
+        (
+            position: add3(f.position, offset),
+            color: (
+                r: lerp(base_r, 0.28, tip_t),
+                g: lerp(base_g, 0.95, tip_t),
+                b: lerp(base_b, 0.92, tip_t),
+            ),
+        )
+    })
+}
+
+// --- Tentacle Ring Generator ---
+fn tentacle_ring(
+    count: int,
+    ring_r: float,
+    base_y: float,
+    length: float,
+    outward: float,
+    curl: float,
+    thickness: float,
+    phase: float,
+    ring_id: int,
+    seed: int
+) -> Surface {
+    items = range(0, count) |>> fn(i: int) -> Surface {
+        angle = (i / (count * 1.0)) * 2.0 * pi + phase;
+        tentacle(angle, ring_r, base_y, length, outward, curl, thickness, seed, ring_id, i)
+    };
+    combine(items)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    stalk = column_stalk();
+    disc = oral_disc();
+
+    inner_ring = tentacle_ring(
+        count: 10,
+        ring_r: 0.78,
+        base_y: 3.45,
+        length: 2.3,
+        outward: 0.32,
+        curl: -0.08,
+        thickness: 0.14,
+        phase: 0.0,
+        ring_id: 1,
+        seed: seed,
+    );
+
+    mid_ring = tentacle_ring(
+        count: 16,
+        ring_r: 1.35,
+        base_y: 3.52,
+        length: 3.1,
+        outward: 0.62,
+        curl: 0.18,
+        thickness: 0.17,
+        phase: 0.18,
+        ring_id: 2,
+        seed: seed,
+    );
+
+    outer_ring = tentacle_ring(
+        count: 22,
+        ring_r: 1.95,
+        base_y: 3.60,
+        length: 3.7,
+        outward: 0.92,
+        curl: 0.48,
+        thickness: 0.19,
+        phase: 0.08,
+        ring_id: 3,
+        seed: seed,
+    );
+
+    combine([stalk, disc, inner_ring, mid_ring, outer_ring])
+}
