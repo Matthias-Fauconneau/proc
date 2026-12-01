@@ -92,13 +92,12 @@ fn main() -> ExitCode {
 
 	match result {
 		eval::Value::Surface(s) => {
-			let mesh = s.to_mesh_data();
-			glb::export_glb(&output_path, &mesh).expect("Failed to write GLB");
+			glb::export_surface_glb(&output_path, &s).expect("Failed to write GLB");
 			println!(
 				"Exported surface mesh to '{}' ({} vertices, {} triangles)",
 				output_path.display(),
-				mesh.positions.len(),
-				mesh.indices.len() / 3
+				s.vertex_count(),
+				s.triangle_count()
 			);
 		},
 		other => println!("Result: {}", other.type_name()),

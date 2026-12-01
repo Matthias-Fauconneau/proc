@@ -1,70 +1,23 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
+use crate::surface::{PbrMaterial, SubMesh, Surface};
 
+#[cfg(test)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
 }
 
-impl crate::Surface {
-    pub fn to_mesh_data(&self) -> MeshData {
-        MeshData {
-            positions: self.positions.clone(),
-            colors: self.colors.clone(),
-            indices: self.indices.iter().flat_map(|tri| tri.iter().copied()).collect(),
-        }
-    }
-}
-
-pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
-    let has_colors = if mesh.colors.is_empty() {
-        false
-    } else if mesh.colors.len() == mesh.positions.len() {
-        true
-    } else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "Vertex colors length ({}) does not match positions length ({})",
-                mesh.colors.len(),
-                mesh.positions.len()
-            ),
-        ));
-    };
-
-    // -------------------------------------------------------------
-    // 1. Compute bounding box for accessor min/max
-    // -------------------------------------------------------------
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-
-    for p in &mesh.positions {
-        min[0] = min[0].min(p[0]);
-        min[1] = min[1].min(p[1]);
-        min[2] = min[2].min(p[2]);
-
-        max[0] = max[0].max(p[0]);
-        max[1] = max[1].max(p[1]);
-        max[2] = max[2].max(p[2]);
-    }
-
-    if mesh.positions.is_empty() {
-        min = [0.0, 0.0, 0.0];
-        max = [0.0, 0.0, 0.0];
-    }
-
-    // -------------------------------------------------------------
-    // 1b. Compute smooth area-weighted vertex normals
-    // -------------------------------------------------------------
-    let mut normals = vec![[0.0f32; 3]; mesh.positions.len()];
-    for tri in mesh.indices.chunks_exact(3) {
+fn compute_smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut normals = vec![[0.0f32; 3]; positions.len()];
+    for tri in indices.chunks_exact(3) {
         let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-        if i0 < mesh.positions.len() && i1 < mesh.positions.len() && i2 < mesh.positions.len() {
-            let p0 = mesh.positions[i0];
-            let p1 = mesh.positions[i1];
-            let p2 = mesh.positions[i2];
+        if i0 < positions.len() && i1 < positions.len() && i2 < positions.len() {
+            let p0 = positions[i0];
+            let p1 = positions[i1];
+            let p2 = positions[i2];
             let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
             let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
             let fn_vec = [
@@ -89,47 +42,183 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
             *n = [0.0, 1.0, 0.0];
         }
     }
+    normals
+}
 
-    // -------------------------------------------------------------
-    // 2. Build Binary Buffer (indices, positions, normals, optional colors)
-    // -------------------------------------------------------------
+#[cfg(test)]
+pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
+    let indices = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|c| [c[0], c[1], c[2]])
+        .collect::<Vec<_>>();
+    let submesh = SubMesh {
+        positions: mesh.positions.clone(),
+        colors: mesh.colors.clone(),
+        indices,
+        material: PbrMaterial::default(),
+    };
+    export_submeshes_glb(path, &[submesh])
+}
+
+pub fn export_surface_glb<P: AsRef<Path>>(path: P, surface: &Surface) -> io::Result<()> {
+    if surface.submeshes.is_empty() {
+        let empty = SubMesh {
+            positions: Vec::new(),
+            colors: Vec::new(),
+            indices: Vec::new(),
+            material: PbrMaterial::default(),
+        };
+        return export_submeshes_glb(path, &[empty]);
+    }
+    export_submeshes_glb(path, &surface.submeshes)
+}
+
+fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::Result<()> {
     let mut bin_data = Vec::new();
+    let mut materials_json = Vec::with_capacity(submeshes.len());
+    let mut primitives_json = Vec::with_capacity(submeshes.len());
+    let mut accessors_json = Vec::new();
+    let mut buffer_views_json = Vec::new();
 
-    // BufferView 0: Indices (UNSIGNED_INT = 4 bytes per component)
-    let indices_offset = bin_data.len();
-    for &idx in &mesh.indices {
-        bin_data.extend_from_slice(&idx.to_le_bytes());
-    }
-    let indices_length = bin_data.len() - indices_offset;
+    for (mat_idx, sm) in submeshes.iter().enumerate() {
+        let has_colors = if sm.colors.is_empty() {
+            false
+        } else if sm.colors.len() == sm.positions.len() {
+            true
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Vertex colors length ({}) does not match positions length ({})",
+                    sm.colors.len(),
+                    sm.positions.len()
+                ),
+            ));
+        };
 
-    // BufferView 1: Positions (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
-    let positions_offset = bin_data.len();
-    for p in &mesh.positions {
-        bin_data.extend_from_slice(&p[0].to_le_bytes());
-        bin_data.extend_from_slice(&p[1].to_le_bytes());
-        bin_data.extend_from_slice(&p[2].to_le_bytes());
-    }
-    let positions_length = bin_data.len() - positions_offset;
-
-    // BufferView 2: Normals (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
-    let normals_offset = bin_data.len();
-    for n in &normals {
-        bin_data.extend_from_slice(&n[0].to_le_bytes());
-        bin_data.extend_from_slice(&n[1].to_le_bytes());
-        bin_data.extend_from_slice(&n[2].to_le_bytes());
-    }
-    let normals_length = bin_data.len() - normals_offset;
-
-    // BufferView 3: Vertex Colors (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
-    let colors_offset = bin_data.len();
-    if has_colors {
-        for c in &mesh.colors {
-            bin_data.extend_from_slice(&c[0].to_le_bytes());
-            bin_data.extend_from_slice(&c[1].to_le_bytes());
-            bin_data.extend_from_slice(&c[2].to_le_bytes());
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for p in &sm.positions {
+            min[0] = min[0].min(p[0]);
+            min[1] = min[1].min(p[1]);
+            min[2] = min[2].min(p[2]);
+            max[0] = max[0].max(p[0]);
+            max[1] = max[1].max(p[1]);
+            max[2] = max[2].max(p[2]);
         }
+        if sm.positions.is_empty() {
+            min = [0.0, 0.0, 0.0];
+            max = [0.0, 0.0, 0.0];
+        }
+
+        let flat_indices: Vec<u32> = sm.indices.iter().flat_map(|tri| tri.iter().copied()).collect();
+        let normals = compute_smooth_normals(&sm.positions, &flat_indices);
+
+        // Indices
+        let idx_bv = buffer_views_json.len();
+        let idx_acc = accessors_json.len();
+        let indices_offset = bin_data.len();
+        for &idx in &flat_indices {
+            bin_data.extend_from_slice(&idx.to_le_bytes());
+        }
+        let indices_length = bin_data.len() - indices_offset;
+        buffer_views_json.push(format!(
+            r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}}"#,
+            indices_offset, indices_length
+        ));
+        accessors_json.push(format!(
+            r#"{{"bufferView":{},"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}}"#,
+            idx_bv,
+            flat_indices.len()
+        ));
+
+        // Positions
+        let pos_bv = buffer_views_json.len();
+        let pos_acc = accessors_json.len();
+        let positions_offset = bin_data.len();
+        for p in &sm.positions {
+            bin_data.extend_from_slice(&p[0].to_le_bytes());
+            bin_data.extend_from_slice(&p[1].to_le_bytes());
+            bin_data.extend_from_slice(&p[2].to_le_bytes());
+        }
+        let positions_length = bin_data.len() - positions_offset;
+        buffer_views_json.push(format!(
+            r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
+            positions_offset, positions_length
+        ));
+        accessors_json.push(format!(
+            r#"{{"bufferView":{},"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}}"#,
+            pos_bv,
+            sm.positions.len(),
+            min[0], min[1], min[2],
+            max[0], max[1], max[2]
+        ));
+
+        // Normals
+        let norm_bv = buffer_views_json.len();
+        let norm_acc = accessors_json.len();
+        let normals_offset = bin_data.len();
+        for n in &normals {
+            bin_data.extend_from_slice(&n[0].to_le_bytes());
+            bin_data.extend_from_slice(&n[1].to_le_bytes());
+            bin_data.extend_from_slice(&n[2].to_le_bytes());
+        }
+        let normals_length = bin_data.len() - normals_offset;
+        buffer_views_json.push(format!(
+            r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
+            normals_offset, normals_length
+        ));
+        accessors_json.push(format!(
+            r#"{{"bufferView":{},"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
+            norm_bv,
+            normals.len()
+        ));
+
+        // Optional Vertex Colors
+        let (base_color_factor, attributes_json) = if has_colors {
+            let col_bv = buffer_views_json.len();
+            let col_acc = accessors_json.len();
+            let colors_offset = bin_data.len();
+            for c in &sm.colors {
+                bin_data.extend_from_slice(&c[0].to_le_bytes());
+                bin_data.extend_from_slice(&c[1].to_le_bytes());
+                bin_data.extend_from_slice(&c[2].to_le_bytes());
+            }
+            let colors_length = bin_data.len() - colors_offset;
+            buffer_views_json.push(format!(
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
+                colors_offset, colors_length
+            ));
+            accessors_json.push(format!(
+                r#"{{"bufferView":{},"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
+                col_bv,
+                sm.colors.len()
+            ));
+            (
+                "[1.0,1.0,1.0,1.0]",
+                format!(r#"{{"POSITION":{},"NORMAL":{},"COLOR_0":{}}}"#, pos_acc, norm_acc, col_acc),
+            )
+        } else {
+            (
+                "[0.3,0.7,0.3,1.0]",
+                format!(r#"{{"POSITION":{},"NORMAL":{}}}"#, pos_acc, norm_acc),
+            )
+        };
+
+        materials_json.push(format!(
+            r#"{{"name":"Material_{}","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":{},"metallicFactor":{}}}}}"#,
+            mat_idx,
+            base_color_factor,
+            sm.material.roughness,
+            sm.material.metallic
+        ));
+
+        primitives_json.push(format!(
+            r#"{{"attributes":{},"indices":{},"material":{},"mode":4}}"#,
+            attributes_json, idx_acc, mat_idx
+        ));
     }
-    let colors_length = bin_data.len() - colors_offset;
 
     // Align binary buffer to 4 bytes with zero-padding (GLB requirement)
     while bin_data.len() % 4 != 0 {
@@ -137,75 +226,29 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     }
     let total_bin_len = bin_data.len() as u32;
 
-    // -------------------------------------------------------------
-    // 3. Assemble JSON metadata chunk
-    // -------------------------------------------------------------
-    let (base_color_factor, attributes_json, extra_accessor_json, extra_buffer_view_json) =
-        if has_colors {
-            (
-                "[1.0,1.0,1.0,1.0]",
-                r#"{"POSITION":1,"NORMAL":2,"COLOR_0":3}"#,
-                format!(
-                    r#",{{"bufferView":3,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
-                    mesh.colors.len()
-                ),
-                format!(
-                    r#",{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
-                    colors_offset, colors_length
-                ),
-            )
-        } else {
-            (
-                "[0.3,0.7,0.3,1.0]",
-                r#"{"POSITION":1,"NORMAL":2}"#,
-                String::new(),
-                String::new(),
-            )
-        };
-
     let json_text = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"DefaultDoubleSided","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":0.6,"metallicFactor":0.0}}}}],"meshes":[{{"primitives":[{{"attributes":{},"indices":0,"material":0,"mode":4}}]}}],"accessors":[{{"bufferView":0,"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}},{{"bufferView":1,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},{{"bufferView":2,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}{extra_acc}],"bufferViews":[{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}{extra_bv}],"buffers":[{{"byteLength":{}}}]}}"#,
-        base_color_factor,
-        attributes_json,
-        mesh.indices.len(),
-        mesh.positions.len(),
-        min[0], min[1], min[2],
-        max[0], max[1], max[2],
-        normals.len(),
-        indices_offset, indices_length,
-        positions_offset, positions_length,
-        normals_offset, normals_length,
+        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{}],"meshes":[{{"primitives":[{}]}}],"accessors":[{}],"bufferViews":[{}],"buffers":[{{"byteLength":{}}}]}}"#,
+        materials_json.join(","),
+        primitives_json.join(","),
+        accessors_json.join(","),
+        buffer_views_json.join(","),
         total_bin_len,
-        extra_acc = extra_accessor_json,
-        extra_bv = extra_buffer_view_json,
     );
 
     let mut json_bytes = json_text.into_bytes();
-    // Align JSON chunk to 4 bytes with trailing ASCII spaces (0x20)
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');
     }
     let json_len = json_bytes.len() as u32;
-
-    // -------------------------------------------------------------
-    // 4. Write GLB container header & chunks
-    // -------------------------------------------------------------
-    // Overall file size = 12 (GLB header) + 8 (JSON chunk header) + json_len + 8 (BIN chunk header) + total_bin_len
     let total_file_length = 12 + 8 + json_len + 8 + total_bin_len;
 
     let mut file = File::create(path)?;
-
-    // GLB 12-byte Header
-    file.write_all(b"glTF")?;                  // magic: 0x46546C67
-    file.write_all(&2u32.to_le_bytes())?;       // version: 2
+    file.write_all(b"glTF")?;
+    file.write_all(&2u32.to_le_bytes())?;
     file.write_all(&total_file_length.to_le_bytes())?;
-
-    // Chunk 0: JSON (0x4E4F534A)
     file.write_all(&json_len.to_le_bytes())?;
     file.write_all(&0x4E4F534Au32.to_le_bytes())?;
     file.write_all(&json_bytes)?;
-
-    // Chunk 1: BIN\0 (0x004E4942)
     file.write_all(&total_bin_len.to_le_bytes())?;
     file.write_all(&0x004E4942u32.to_le_bytes())?;
     file.write_all(&bin_data)?;
@@ -246,15 +289,12 @@ mod tests {
         let bin_header_off = 20 + json_len;
         let bin_len = u32::from_le_bytes(bytes[bin_header_off..bin_header_off + 4].try_into().unwrap()) as usize;
         assert_eq!(&bytes[bin_header_off + 4..bin_header_off + 8], b"BIN\0");
-        // 3 indices * 4 + 3 positions * 12 + 3 normals * 12 + 3 colors * 12 = 12 + 36 + 36 + 36 = 120 bytes
         assert_eq!(bin_len, 120);
         assert_eq!(bin_header_off + 8 + bin_len, bytes.len());
 
         let bin_slice = &bytes[bin_header_off + 8..];
-        // First normal starts at offset 48 (12 + 36): Z = +1.0
         let nz0 = f32::from_le_bytes(bin_slice[56..60].try_into().unwrap());
         assert!((nz0 - 1.0).abs() < 1e-6);
-        // First color starts at offset 84 (12 + 36 + 36)
         let r0 = f32::from_le_bytes(bin_slice[84..88].try_into().unwrap());
         let g1 = f32::from_le_bytes(bin_slice[100..104].try_into().unwrap());
         let b2 = f32::from_le_bytes(bin_slice[116..120].try_into().unwrap());
@@ -292,5 +332,34 @@ mod tests {
         };
         let err = export_glb(&path, &mesh).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn test_export_surface_glb_multi_material() {
+        let path = std::env::temp_dir().join("test_multi_material.glb");
+        let s1 = Surface::from_mesh(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![[1.0, 0.0, 0.0]; 3],
+            vec![[0, 1, 2]],
+        )
+        .with_material(0.15, 0.0);
+        let s2 = Surface::from_mesh(
+            vec![[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]],
+            vec![[0.0, 1.0, 0.0]; 3],
+            vec![[0, 1, 2]],
+        )
+        .with_material(0.85, 0.9);
+        let combined = Surface::combine([&s1, &s2]);
+        export_surface_glb(&path, &combined).expect("multi-material export should succeed");
+
+        let bytes = fs::read(&path).unwrap();
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json_str = std::str::from_utf8(&bytes[20..20 + json_len]).unwrap().trim();
+        assert!(json_str.contains(r#""roughnessFactor":0.15,"metallicFactor":0"#));
+        assert!(json_str.contains(r#""roughnessFactor":0.85,"metallicFactor":0.9"#));
+        assert!(json_str.contains(r#""material":0"#));
+        assert!(json_str.contains(r#""material":1"#));
+
+        let _ = fs::remove_file(&path);
     }
 }

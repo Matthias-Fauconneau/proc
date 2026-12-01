@@ -338,13 +338,13 @@ fn place_frame(px: float, py: float, pz: float) -> Frame {
 
 // --- Assembly ---
 fn main(seed: int) -> Surface {
-    shell_top = carapace(seed);
-    shell_bot = plastron();
-    neck_head = head_and_neck(seed);
-    tail = tail_mesh();
+    shell_top = carapace(seed) |> material(roughness: 0.22, metallic: 0.0);
+    shell_bot = plastron() |> material(roughness: 0.72, metallic: 0.0);
+    neck_head = head_and_neck(seed) |> material(roughness: 0.50, metallic: 0.0);
+    tail = tail_mesh() |> material(roughness: 0.50, metallic: 0.0);
 
     // Eyes placed symmetrically on the head
-    eye = eye_sphere(radius: 0.072);
+    eye = eye_sphere(radius: 0.072) |> material(roughness: 0.08, metallic: 0.0);
     eye_l = place(model: eye, on: place_frame(-0.33, 0.40, 2.54));
     eye_r = place(model: eye, on: place_frame(0.33, 0.40, 2.54));
 

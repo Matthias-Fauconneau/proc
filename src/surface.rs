@@ -5,11 +5,32 @@ use crate::{
 };
 use super::mat4::Mat4;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PbrMaterial {
+	pub roughness: f32,
+	pub metallic: f32,
+}
+
+impl Default for PbrMaterial {
+	fn default() -> Self {
+		Self {
+			roughness: 0.6,
+			metallic: 0.0,
+		}
+	}
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub struct Surface {
+pub struct SubMesh {
 	pub positions: Vec<[f32; 3]>,
 	pub colors: Vec<[f32; 3]>,
 	pub indices: Vec<[u32; 3]>,
+	pub material: PbrMaterial,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+	pub submeshes: Vec<SubMesh>,
 }
 
 impl<'t> FromValue<'t> for Rc<Surface> {
@@ -31,33 +52,80 @@ impl<'t> FromValue<'t> for Rc<Surface> {
 }
 
 impl Surface {
+	pub fn from_mesh(positions: Vec<[f32; 3]>, colors: Vec<[f32; 3]>, indices: Vec<[u32; 3]>) -> Self {
+		Self {
+			submeshes: vec![SubMesh {
+				positions,
+				colors,
+				indices,
+				material: PbrMaterial::default(),
+			}],
+		}
+	}
+
+	pub fn with_material(&self, roughness: f32, metallic: f32) -> Self {
+		let material = PbrMaterial {
+			roughness: roughness.clamp(0.0, 1.0),
+			metallic: metallic.clamp(0.0, 1.0),
+		};
+		Self {
+			submeshes: self
+				.submeshes
+				.iter()
+				.map(|sm| SubMesh {
+					positions: sm.positions.clone(),
+					colors: sm.colors.clone(),
+					indices: sm.indices.clone(),
+					material,
+				})
+				.collect(),
+		}
+	}
+
+	pub fn vertex_count(&self) -> usize { self.submeshes.iter().map(|sm| sm.positions.len()).sum() }
+
+	pub fn triangle_count(&self) -> usize { self.submeshes.iter().map(|sm| sm.indices.len()).sum() }
+
 	pub fn transformed(&self, mat: &Mat4) -> Self {
 		Self {
-			positions: self.positions.iter().map(|&p| mat.transform_point(p)).collect(),
-			indices: self.indices.clone(),
-			colors: self.colors.clone(),
+			submeshes: self
+				.submeshes
+				.iter()
+				.map(|sm| SubMesh {
+					positions: sm.positions.iter().map(|&p| mat.transform_point(p)).collect(),
+					indices: sm.indices.clone(),
+					colors: sm.colors.clone(),
+					material: sm.material,
+				})
+				.collect(),
 		}
 	}
 
 	pub fn combine<'t>(surfaces: impl IntoIterator<Item = &'t Surface>) -> Self {
-		let mut positions = Vec::new();
-		let mut indices = Vec::new();
-		let mut colors = Vec::new();
+		let mut grouped: Vec<SubMesh> = Vec::new();
 
 		for s in surfaces.into_iter() {
-			let base_offset = positions.len() as u32;
-			positions.extend_from_slice(&s.positions);
-			colors.extend_from_slice(&s.colors);
-
-			for tri in &s.indices {
-				indices.push([tri[0] + base_offset, tri[1] + base_offset, tri[2] + base_offset]);
+			for sm in &s.submeshes {
+				if sm.positions.is_empty() && sm.indices.is_empty() {
+					continue;
+				}
+				let key = (sm.material.roughness.to_bits(), sm.material.metallic.to_bits());
+				if let Some(target) = grouped
+					.iter_mut()
+					.find(|g| (g.material.roughness.to_bits(), g.material.metallic.to_bits()) == key)
+				{
+					let base_offset = target.positions.len() as u32;
+					target.positions.extend_from_slice(&sm.positions);
+					target.colors.extend_from_slice(&sm.colors);
+					for tri in &sm.indices {
+						target.indices.push([tri[0] + base_offset, tri[1] + base_offset, tri[2] + base_offset]);
+					}
+				} else {
+					grouped.push(sm.clone());
+				}
 			}
 		}
 
-		Self {
-			positions,
-			indices,
-			colors,
-		}
+		Self { submeshes: grouped }
 	}
 }

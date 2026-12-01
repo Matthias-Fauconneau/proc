@@ -335,6 +335,35 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 
 	register(
 		env,
+		"material",
+		vec![
+			Parameter {
+				name: nospan("surface"),
+				ty: nospan(Rc::<Surface>::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("roughness"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("metallic"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+		],
+		Rc::<Surface>::expected_type(),
+		|_, args: &mut Args| {
+			let surface = args.get::<Rc<Surface>>("surface")?;
+			let roughness = args.get_or::<f32>("roughness", 0.6)?;
+			let metallic = args.get_or::<f32>("metallic", 0.0)?;
+			Ok(Value::Surface(Rc::new(surface.with_material(roughness, metallic))))
+		},
+	);
+
+	register(
+		env,
 		"combine",
 		vec![Parameter {
 			name: nospan("surfaces"),
@@ -515,11 +544,7 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 			}
 
 			//println!("GridMesh generated: {} vertices, {} triangles", positions.len(), indices.len());
-			Ok(Value::Surface(Rc::new(Surface {
-				positions,
-				colors,
-				indices,
-			})))
+			Ok(Value::Surface(Rc::new(Surface::from_mesh(positions, colors, indices))))
 		},
 	);
 }

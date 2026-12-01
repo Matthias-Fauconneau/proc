@@ -43,7 +43,7 @@ Follow the exact language specification:
   - Math: `sin(x)`, `cos(x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `int(x)`
   - PRNG & Cellular Noise: `rand(seed, x, y, z)` -> `float` in `[0.0, 1.0)`; `worley(seed, x, y, z?)` -> `(d1, d2, edge, hash, id)`
   - Collections: `range(start, stop)` -> `[int]`
-  - Geometry: `gridmesh(res_u, res_v, eval_point)`, `combine(surfaces)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
+  - Geometry: `gridmesh(res_u, res_v, eval_point)`, `combine(surfaces)`, `material(surface, roughness?, metallic?)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
   - Note: `gridmesh` invokes `eval_point` with named arguments `u` and `v`, so its parameters MUST be named `u` and `v`.
 
 - Entry point:
@@ -186,7 +186,8 @@ These functions support both positional and named arguments:
 | Function | Signature | Description |
 | --- | --- | --- |
 | `gridmesh` | `gridmesh(res_u: int, res_v: int, eval_point: fn(u: float, v: float) -> Vertex) -> Surface` | Evaluates `eval_point` on a `(res_u + 1) × (res_v + 1)` grid for `u, v ∈ [0.0, 1.0]` and triangulates it into a `Surface`. |
-| `combine` | `combine(surfaces: [Surface]) -> Surface` | Merges a list of `Surface` meshes into a single `Surface`. |
+| `combine` | `combine(surfaces: [Surface]) -> Surface` | Merges a list of `Surface` meshes into a single `Surface`, grouping sub-meshes by material. |
+| `material` | `material(surface: Surface, roughness: float = 0.6, metallic: float = 0.0) -> Surface` | Sets PBR `roughness` and `metallic` factors (clamped to `[0.0, 1.0]`) on `surface`. |
 | `spline` | `spline(points: [Vec3]) -> Spline` | Builds a $C^1$-continuous centripetal Catmull-Rom spline through `points`. |
 | `eval_frame` | `eval_frame(spline: Spline, t: float) -> Frame` | Evaluates `spline` at `t ∈ [0.0, 1.0]`, returning a `Frame` with `position`, unit `tangent`, orthonormal `normal` and `binormal`, and `scale = (x: 1.0, y: 1.0, z: 1.0)`. |
 | `place` | `place(model: Surface, on: Frame) -> Surface` | Transforms `model` into `Frame`'s coordinate system: `p' = position + normal * (scale.x * p.x) + tangent * (scale.y * p.y) + binormal * (scale.z * p.z)`. |
@@ -226,7 +227,7 @@ If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the
 
 - **Format:** glTF 2.0 binary (`.glb`) containing `POSITION`, smooth area-weighted `NORMAL`, `COLOR_0`, and triangle `indices`.
 - **Vertex colors (Linear RGB):** Driven directly by the `color: (r, g, b)` field of the `Vertex` records returned to `gridmesh` and written raw as `VEC3` `f32` into `COLOR_0`. Per the glTF 2.0 specification, `COLOR_0` is **linear RGB**, not sRGB — so mid-tones around `0.5` appear much brighter (`~0.73` in sRGB) than sRGB hex/0–255 values. For rich darks and saturated tones, use lower linear values (e.g. `0.02–0.08` for deep browns/blacks, `0.15–0.45` for saturated mid-tones) or convert sRGB components via `c * c` (approximate gamma `2.0`).
-- **Material:** Single PBR material with `doubleSided: true`, `roughnessFactor: 0.6`, `metallicFactor: 0.0`. Open thin surfaces (leaves, ribbons, petals, fins) render cleanly from both sides.
+- **Material:** Double-sided PBR materials (`doubleSided: true`), defaulting to `roughnessFactor: 0.6`, `metallicFactor: 0.0`. Use `material(surface, roughness, metallic)` to assign per-part roughness/metallic values (e.g. glossy shells or metallic accents).
 
 ## Idiomatic Script Anatomy
 
