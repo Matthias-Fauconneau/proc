@@ -1,4 +1,6 @@
+![anemone](https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png)
 ![lotus](https://github.com/user-attachments/assets/59ef1364-e268-49d3-9b5b-7b48e380d99c)
+![fern](https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/fern.png)
 ![triptych](https://github.com/user-attachments/assets/288fe4eb-260b-47fc-a6b7-1eff8c9a7ef4)
 
 # μλ 
