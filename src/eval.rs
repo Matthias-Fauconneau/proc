@@ -5,28 +5,26 @@ pub(crate) mod value;
 pub(crate) mod env;
 pub(crate) mod builtins;
 pub(crate) mod types;
-pub use std::collections::HashMap;
 use std::rc::Rc;
 use crate::ast::{self, *};
-pub(crate) use ast::span::Span;
+pub(crate) use ast::span::{Span, nospan};
 pub(crate) use value::Value;
-pub(crate) use error::{Result, EvalError};
+pub(crate) use error::{Result, TypeError};
 pub(crate) use env::Environment;
 pub(crate) use args::{FromValue, extract};
-pub(crate) use call::{EvaluatedArg, invoke_callable};
-pub(crate) use super::{Spline, Surface}; // for Value
-pub(crate) use types::TypeRegistry;
+pub(crate) use call::EvaluatedArg;
+pub(crate) use super::{Spline, Surface}; // for Value (fixme: dynamic register of pluggable opaque types)
 
 impl<'t> Environment<'t> {
-	pub fn eval_expr(&mut self, Spanned { node, span }: &Spanned<Expr<'t>>) -> Result<'t> {
-		match node {
+	pub fn eval_expr(&mut self, Spanned { inner, span }: &Spanned<Expr<'t>>) -> Result<'t> {
+		match inner {
 			// --- Literals ---
 			Expr::Bool(b) => Ok(Value::Bool(*b)),
 			Expr::Integer(i) => Ok(Value::Integer(*i)),
 			Expr::Float(f) => Ok(Value::Float(*f)),
 
 			// --- Scope Lookup ---
-			Expr::Ident(name) => Ok(self.lookup(name, *span)?.clone()),
+			Expr::Ident(name) => Ok(self.lookup(name, *span)?.inner),
 			/*{
 				if let Some(v) = env.get(&key) {
 					return Ok(v);
@@ -52,7 +50,7 @@ impl<'t> Environment<'t> {
 			} => Ok(Value::Function {
 				name: None,
 				parameters: parameters.clone(),
-				return_type: return_type.clone(),
+				return_type: return_type.clone()/*.unwrap()*/,
 				body: Rc::clone_from_ref(body),
 				captured_env: self.clone(),
 			}),
@@ -76,12 +74,10 @@ impl<'t> Environment<'t> {
 					UnaryOp::Neg => match value {
 						Value::Integer(i) => Ok(Value::Integer(-i)),
 						Value::Float(f) => Ok(Value::Float(-f)),
-						other => Err(EvalError::InvalidUnaryOperand {
+						other => Err(TypeError::InvalidUnaryOp {
 							op: *op,
-							found: other.type_name(),
-							expected: "number",
-							span: *span,
-							operand_span: operand.span,
+							operand_type: Spanned::new(other.type_of(), operand.span.clone()),
+							span: operand.span,
 						}),
 					},
 					UnaryOp::Not => Ok(Value::Bool(!value.as_bool(*span)?)),
@@ -101,18 +97,18 @@ impl<'t> Environment<'t> {
 							for item in items {
 								let args = vec![EvaluatedArg {
 									name: None,
-									value: item,
-									span: rhs.span.clone(),
+									value: Spanned::new(item, rhs.span),
+									span: rhs.span,
 								}];
-								let res = invoke_callable(&mapper_value, &args, rhs.span.clone())?;
+								let res = self.invoke_callable(Spanned::new(mapper_value.clone(), rhs.span), &args, rhs.span)?;
 								mapped.push(res);
 							}
 							Ok(Value::List(mapped))
 						},
-						other => Err(EvalError::TypeMismatch {
-							expected: "list",
-							found: other.type_name(),
-							span: lhs.span.clone(),
+						other => Err(TypeError::NotIterable {
+							actual_type: Spanned{inner: other.type_of(), span: lhs.span},
+							span: lhs.span,
+							op_span: *span,
 						}),
 					}
 				},
@@ -121,12 +117,11 @@ impl<'t> Environment<'t> {
 					let ref right = self.eval_expr(&rhs)?;
 
 					let err = || {
-						Err(EvalError::InvalidBinaryOperand {
+						Err(TypeError::InvalidBinaryOp {
 							op: *op,
-							lhs_type: left.type_name(),
-							rhs_type: right.type_name(),
-							lhs_span: lhs.span,
-							rhs_span: rhs.span,
+							lhs: Spanned::new(left.type_of(), lhs.span),
+							rhs: Spanned::new(right.type_of(), rhs.span),
+							span: *span
 						})
 					};
 					let op_fn =
@@ -166,21 +161,19 @@ impl<'t> Environment<'t> {
 			},
 
 			Expr::Call { callee, args } => {
-				let callee = self.eval_expr(&callee)?;
+				let callee_value = self.eval_expr(&callee)?;
 				let args = self.eval_args(args)?;
-				invoke_callable(&callee, &args, *span)
+				self.invoke_callable(Spanned::new(callee_value, callee.span), &args, *span)
 			},
 
 			Expr::FieldAccess { base, field } => {
-				let target_val = self.eval_expr(base)?;
-				match target_val {
-					Value::Record(fields) => extract(&fields, field.node, *span),
+				let base_value = self.eval_expr(base)?;
+				match base_value {
+					Value::Record(fields) => extract(&fields, field.inner, *span),
 					// Base is NOT a record: member projection is invalid
-					other => Err(EvalError::CannotAccessField {
-						base_type: other.type_name(),
-						field_name: field.node,
-						base_span: base.span,
-						field_span: field.span,
+					other => Err(TypeError::NotARecord {
+						actual_type: Spanned::new(other.type_of(), base.span),
+						access_span: *span,
 					}),
 				}
 			},
@@ -200,20 +193,20 @@ impl<'t> Environment<'t> {
 						if index_value >= 0 && (index_value as usize) < items.len() {
 							Ok(items[index_value as usize].clone())
 						} else {
-							Err(EvalError::IndexOutOfBounds {
+							Err(TypeError::IndexOutOfBounds {
 								index: index_value,
 								len: len as usize,
-								span: index.span,
+								index_span: index.span,
+								collection_span: base.span,
 							})
 						}
 					},
-					(Value::List(_), other) => Err(EvalError::TypeMismatch {
-						expected: "int",
-						found: other.type_name(),
-						span: index.span,
+					(Value::List(_), other) => Err(TypeError::Mismatch {
+						expected: Spanned{inner:Type{kind:TypeKind::Integer,alias:None},span:Span::default()},
+						actual: Spanned{inner:other.type_of(),span: index.span},
 					}),
-					(other, _) => Err(EvalError::CannotIndex {
-						base_type: other.type_name(),
+					(base_value, _) => Err(TypeError::NotIndexable {
+						base_type: nospan(base_value.type_of()),
 						base_span: base.span,
 						index_span: index.span,
 					}),
@@ -227,9 +220,9 @@ impl<'t> Environment<'t> {
 
 		for stmt in &block.statements {
 			match stmt {
-				Statement::Binding { name, value } => {
-					let val = self.eval_expr(&value)?;
-					self.define(name, val);
+				Statement::Binding { name, expr } => {
+					let value = self.eval_expr(&expr)?;
+					self.bind(name, Spanned::new(value, expr.span));
 				},
 				Statement::Expr(e) => {
 					self.eval_expr(&e)?;
@@ -245,20 +238,35 @@ impl<'t> Environment<'t> {
 	}
 
 	fn eval_pipe(&mut self, lhs: &Spanned<Expr<'t>>, rhs: &Spanned<Expr<'t>>, span: Span) -> Result<'t> {
-		match &rhs.node {
+		match &rhs.inner {
 			Expr::Call { callee, args } => {
-				let callee = self.eval_expr(&callee)?;
-				invoke_callable(&callee, &self.eval_args(&[&[CallArg{name:None,value:lhs.clone()}],&args as &[_]].concat())?, span)
+				let callee_value = self.eval_expr(&callee)?;
+				let lhs = self.eval_args(
+					&[
+						&[CallArg {
+							name: None,
+							expr: lhs.clone(),
+						}],
+						&args as &[_],
+					]
+					.concat(),
+				)?;
+				self.invoke_callable(
+					Spanned::new(callee_value, callee.span),
+					&lhs,
+					span,
+				)
 			},
 			_ => {
-				let callee = self.eval_expr(rhs)?;
-				invoke_callable(
-					&callee,
-					&vec![EvaluatedArg {
-						name: None,
-						value: self.eval_expr(lhs)?,
-						span: lhs.span,
-					}],
+				let lhs = vec![EvaluatedArg {
+					name: None,
+					value: Spanned::new(self.eval_expr(lhs)?, lhs.span),
+					span: lhs.span,
+				}];
+				let callee_value = self.eval_expr(rhs)?;
+				self.invoke_callable(
+					Spanned::new(callee_value, rhs.span),
+					&lhs,
 					span,
 				)
 			},

@@ -1,114 +1,68 @@
-use ariadne::{Color, Label, Report, ReportKind, Source, Fmt};
-use super::{span::Span, UnaryOp, BinaryOp, Value};
+use ariadne::{Color, Label, Report, ReportKind, Source};
+use super::{
+	span::{Span, Spanned},
+	Type, TypeKind, UnaryOp, BinaryOp, Value,
+};
 
-pub(crate) type Result<'t, T = Value<'t>> = std::result::Result<T, EvalError<'t>>;
+pub(crate) type Result<'t, T = Value<'t>> = std::result::Result<T, TypeError<'t>>;
 
-/// Finds the most similar candidate identifier within an acceptable Levenshtein distance threshold.
-/// Returns `None` if no candidate meets the threshold.
-pub fn find_similar<'t>(target: &str, candidates: &[&'t str]) -> Option<&'t str> {
-	// Threshold scales with word length so short typos aren't over-matched:
-	let max_distance = match target.len() {
-		0..=2 => 1,
-		3..=5 => 2,
+pub fn find_similar<'a>(target: &str, candidates: &[&'a str]) -> Option<&'a str> {
+	let target_len = target.len();
+
+	// Don't offer typo suggestions for 1- or 2-letter variables
+	let max_dist = match target_len {
+		0..=2 => return None,
+		3..=5 => 1,
+		6..=9 => 2,
 		_ => 3,
 	};
 
 	candidates
 		.into_iter()
-		.map(|&c| (c, strsim::levenshtein(target, c.as_ref())))
-		.filter(|&(_, dist)| dist <= max_distance)
+		.filter(|cand| {
+			// Fast length pre-filter before running the matrix
+			cand.len().abs_diff(target_len) <= max_dist
+		})
+		.map(|cand| (cand, strsim::damerau_levenshtein(target, cand)))
+		.filter(|&(_, dist)| dist <= max_dist)
 		.min_by_key(|&(_, dist)| dist)
-		.map(|(c, _)| c)
+		.map(|(cand, _)| &**cand)
 }
 
-#[derive(Debug, Clone)]
-pub enum EvalError<'t> {
-	// --- Scoping & Identifiers ---
-	UnboundVariable {
-		name: &'t str,
-		available: Vec<&'t str>,
-		similar: Option<&'t str>,
-		span: Span,
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeError<'t> {
+	// --- Core Type Equivalence & Unification ---
+	Mismatch {
+		expected: Spanned<Type<'t>>,
+		actual: Spanned<Type<'t>>,
 	},
 
-	// --- Callable & Argument Binding ---
-	NotCallable {
-		found: &'t str,
-		callee_span: Span, // The specific expression evaluated as non-callable (e.g. `42`)
-		call_span: Span,   // The full call expression (e.g. `42(1, 2)`)
-	},
-	MissingRequiredArgument {
-		function_name: &'t str,
-		parameter_name: &'t str,
-		span: Span,
-	},
-	UnexpectedNamedArgument {
-		function_name: &'t str,
-		argument_name: &'t str,
-		available: Vec<&'t str>,
+	// --- Scoping ---
+	UndefinedVariable {
+		name: &'t str,
 		span: Span,
 		similar: Option<&'t str>,
+		available: Vec<&'t str>,
 	},
-	DuplicateArgument {
-		parameter_name: &'t str,
+
+	// --- Type Alias Lowering & Resolution ---
+	UnresolvedAlias {
+		alias: &'t str,
+		span: Span,
+		//similar: Option<&'t str>,
+	},
+	DuplicateAlias {
+		alias: &'t str,
 		first_span: Span,
 		duplicate_span: Span,
 	},
-	WrongNumberOfArguments {
-		function_name: &'t str,
-		expected_min: usize,
-		expected_max: Option<usize>, // None indicates variadic / unbounded
-		given: usize,
+	CyclicAlias {
+		alias: &'t str,
 		span: Span,
-	},
-	ReturnTypeMismatch {
-		function_name: &'t str,
-		expected: String,
-		found: &'static str,
-		type_span: Span,
-		value_span: Span,
+		cycle_path: Vec<&'t str>, //Vec<(&'t str, Span)>,
 	},
 
-	// --- Operators ---
-	InvalidUnaryOperand {
-		op: UnaryOp,
-		found: &'static str,
-		expected: &'static str,
-		span: Span,         // Full unary expression span: `-x`
-		operand_span: Span, // Target operand span: `x`
-	},
-	InvalidBinaryOperand {
-		op: BinaryOp,
-		lhs_type: &'static str,
-		rhs_type: &'static str,
-		lhs_span: Span,
-		rhs_span: Span,
-	},
-
-	// --- Typing & Coercion ---
-	UnknownType {
-		name: &'t str,
-		#[allow(unused)] available: Vec<&'t str>,
-		similar: Option<&'t str>,
-		span: Span,
-	},
-	DuplicateTypeAlias {
-		name: &'t str,
-		first_span: Span,
-		duplicate_span: Span,
-	},
-	CyclicTypeAlias {
-		name: &'t str,
-		#[allow(unused)] cycle_path: Vec<(&'t str, Span)>,
-		span: Span,
-	},
-	TypeMismatch {
-		expected: &'t str,
-		found: &'t str,
-		span: Span,
-	},
-
-	// --- Record & List Access ---
+	// --- Records & Structural Product Types ---
 	MissingField {
 		field_name: &'t str,
 		available: Vec<&'t str>,
@@ -116,21 +70,128 @@ pub enum EvalError<'t> {
 		base_span: Span,
 		field_span: Span,
 	},
-	CannotAccessField {
-		base_type: &'t str,
+	/*UnexpectedField {
 		field_name: &'t str,
-		base_span: Span,
+		expected_fields: Vec<&'t str>,
 		field_span: Span,
+		base_span: Span,
+	},*/
+	NotARecord {
+		actual_type: Spanned<Type<'t>>,
+		access_span: Span,
 	},
-	CannotIndex {
-		base_type: &'static str,
+
+	// --- Callables & Function Application ---
+	NotCallable {
+		actual_type: Spanned<Type<'t>>,
+		call_span: Span,
+	},
+	/// E0105: Call site supplied too few or too many positional arguments.
+	ArityMismatch {
+		/// Call site span where arguments were provided.
+		call_span: Span,
+		/// Minimum number of arguments required (parameters without default values).
+		min_expected: usize,
+		/// Maximum number of arguments accepted (total parameters declared).
+		max_expected: usize,
+		/// Actual number of positional arguments provided.
+		actual: usize,
+		/// Span of the function definition or callee parameter signature (if available).
+		fn_span: Option<Span>,
+	},
+	MissingArgument {
+		/// Name of the missing parameter.
+		name: &'t str,
+		/// Expected type of the missing parameter.
+		expected_type: Type<'t>,
+		/// Declaration span of the missing parameter in the function signature.
+		param_span: Span,
+		/// Call-site span where arguments were provided.
+		call_span: Span,
+		/// Span of the function definition or callee identifier (optional context).
+		fn_span: Option<Span>,
+	},
+	UnexpectedArgument {
+		/// `Some(name)` if passed as a named argument (`foo = val`), `None` if positional.
+		name: Option<&'t str>,
+		/// Token span of the unexpected argument (the identifier for named, or expression for positional).
+		span: Span,
+		/// List of valid parameter names declared on the callee.
+		available: Vec<&'t str>,
+		/// Best Damerau-Levenshtein match if within threshold.
+		similar: Option<&'t str>,
+		/// Total count of expected parameters (for positional arity reporting).
+		expected_count: usize,
+		/// Actual positional index attempted
+		actual_position: Option<usize>,
+	},
+	DuplicateArgument {
+		parameter_name: &'t str,
+		first_span: Span,
+		duplicate_span: Span,
+	},
+	PositionalAfterNamedArgument {
+		/// Span of the invalid positional argument.
+		positional_span: Span,
+		/// Span of the preceding named argument that forced keyword mode.
+		named_span: Span,
+		/// Optional name of the preceding argument for clear error prose.
+		named_name: &'t str,
+	},
+	/// E0106: A named argument was passed that does not match any declared parameter.
+	UnexpectedNamedArgument {
+		/// Identifier token of the unknown argument name.
+		name: Spanned<&'t str>,
+		/// All valid parameter names declared on the callee.
+		available: Vec<&'t str>,
+		/// Best Damerau-Levenshtein match within distance threshold.
+		similar: Option<&'t str>,
+		/// Definition span of the callee/parameter list (if available).
+		fn_span: Option<Span>,
+	},
+	/*/// E0107: Too many positional arguments passed.
+	TooManyArguments {
+		/// Number of positional parameters declared by the callee.
+		expected: usize,
+		/// Total number of positional arguments passed.
+		actual: usize,
+		/// Call site envelope span.
+		call_span: Span,
+		/// Specific span(s) of the extraneous argument(s).
+		surplus_spans: Vec<Span>,
+		/// Callee declaration span (if known).
+		fn_span: Option<Span>,
+	},*/
+
+	// --- Operators ---
+	InvalidUnaryOp {
+		op: UnaryOp,
+		operand_type: Spanned<Type<'t>>,
+		span: Span,
+	},
+	InvalidBinaryOp {
+		op: BinaryOp,
+		lhs: Spanned<Type<'t>>,
+		rhs: Spanned<Type<'t>>,
+		span: Span,
+	},
+	/// Pipe-map `|>>` applied to a non-collection / non-iterable base.
+	NotIterable {
+		actual_type: Spanned<Type<'t>>,
+		span: Span,
+		op_span: Span,
+	},
+	/// Target expression is not indexable.
+	NotIndexable {
+		base_type: Spanned<Type<'t>>,
 		base_span: Span,
 		index_span: Span,
 	},
 	IndexOutOfBounds {
 		index: i64,
 		len: usize,
-		span: Span,
+		index_span: Span,
+		collection_span: Span,
 	},
 	/*// --- Math ---
 	DivisionByZero {
@@ -143,473 +204,586 @@ pub enum EvalError<'t> {
 	},*/
 }
 
-impl<'t> EvalError<'t> {
+impl<'t> Type<'t> {
+	/// Formats the alias alongside its expanded structural kind.
+	/// Example: `Vertex (i.e. (position: Point, color: Color))`
+	pub fn display_expanded(&self) -> String {
+		match self.alias {
+			Some(alias) if !matches!(self.kind, TypeKind::Unresolved) => {
+				format!("{alias} (i.e. `{}`)", self.kind)
+			},
+			Some(alias) => alias.to_string(),
+			None => self.kind.to_string(),
+		}
+	}
+}
+
+impl<'t> TypeError<'t> {
 	pub fn emit(&self, source_id: &str, source_code: &str) {
-		match self {
-			EvalError::UnknownType {
-				name,
-				available: _,
-				similar,
-				span,
-			} => {
-				let range: std::ops::Range<usize> = (*span).into();
+		let report = match self {
+			TypeError::Mismatch { expected, actual } => {
+				let Spanned {
+					inner: exp_ty,
+					span: exp_span,
+				} = expected;
+				let Spanned {
+					inner: act_ty,
+					span: act_span,
+				} = actual;
 
-				let mut report = Report::build(ReportKind::Error, (source_id, range.clone()))
-					.with_code("E0116")
-					.with_message(format!("Cannot find type `{}` in this scope", name.fg(Color::Red)))
-					.with_label(Label::new((source_id, range)).with_message("type not found").with_color(Color::Red));
+				let mut builder = Report::build(ReportKind::Error, (source_id, act_span.into_range()))
+					.with_code("E0101")
+					.with_message(format!("Type mismatch: expected `{exp_ty}`, found `{act_ty}`"))
+					.with_label(
+						Label::new((source_id, act_span.into_range()))
+							.with_message(format!("this expression has type `{act_ty}`"))
+							.with_color(Color::Red),
+					)
+					.with_label(
+						Label::new((source_id, exp_span.into_range()))
+							.with_message(format!("expected `{exp_ty}` due to this constraint"))
+							.with_color(Color::Cyan),
+					);
 
-				if let Some(suggestion) = similar {
-					report = report.with_help(format!(
-						"A type alias with a similar name exists: `{}`",
-						suggestion.fg(Color::Yellow)
+				if exp_ty.alias.is_some() || act_ty.alias.is_some() {
+					builder.set_note(format!(
+						"Expected: {}\nFound:    {}",
+						exp_ty.display_expanded(),
+						act_ty.display_expanded()
 					));
 				}
 
-				report.finish().eprint((source_id, Source::from(source_code))).unwrap();
-			},
-			EvalError::DuplicateTypeAlias {
-				name,
-				first_span,
-				duplicate_span,
-			} => {
-				let first_range: std::ops::Range<usize> = (*first_span).into();
-				let dup_range: std::ops::Range<usize> = (*duplicate_span).into();
-
-				Report::build(ReportKind::Error, (source_id, dup_range.clone()))
-					.with_code("E0118")
-					.with_message(format!("Type alias `{}` is defined multiple times", name.fg(Color::Red)))
-					.with_label(
-						Label::new((source_id, first_range))
-							.with_message("first definition of type alias `{name}` here")
-							.with_color(Color::Blue),
-					)
-					.with_label(
-						Label::new((source_id, dup_range))
-							.with_message(format!("`{name}` re-defined here"))
-							.with_color(Color::Red),
-					)
-					.with_help("Type alias names must be unique within the same module/scope.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-			
-			Self::CyclicTypeAlias { name, span, .. } => {
-				let range: std::ops::Range<usize> = (*span).into();
-
-				Report::build(ReportKind::Error, (source_id, range.clone()))
-					.with_code("E0117")
-					.with_message(format!("Cyclic dependency detected in type alias `{}`", name.fg(Color::Red)))
-					.with_label(
-						Label::new((source_id, range))
-							.with_message("cyclic reference occurs here")
-							.with_color(Color::Red),
-					)
-					.with_help("Type aliases cannot directly or indirectly reference themselves without an indirection.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
+				builder.finish()
 			},
 
-			Self::UnboundVariable {
-				name,
+			TypeError::MissingField {
+				field_name,
 				available,
 				similar,
-				span,
+				base_span,
+				field_span,
 			} => {
-				let span_range: std::ops::Range<usize> = (*span).into();
-
-				let mut report = Report::build(ReportKind::Error, (source_id, span_range.clone()))
-					.with_code("E0101")
-					.with_message(format!("Cannot find value `{}` in this scope", name.fg(Color::Red)))
+				let mut builder = Report::build(ReportKind::Error, (source_id, field_span.into_range()))
+					.with_code("E0106")
+					.with_message(format!("Missing field `{field_name}` on record"))
 					.with_label(
-						Label::new((source_id, span_range))
+						Label::new((source_id, field_span.into_range()))
+							.with_message(format!("expected field `{field_name}`"))
+							.with_color(Color::Red),
+					)
+					.with_label(
+						Label::new((source_id, base_span.into_range()))
+							.with_message("record defined or evaluated here")
+							.with_color(Color::Cyan),
+					);
+
+				if let Some(suggestion) = similar {
+					builder.set_help(format!("A field with a similar name exists: `{suggestion}`"));
+				}
+
+				if !available.is_empty() {
+					builder.set_note(format!("Available fields: {}", available.join(", ")));
+				}
+
+				builder.finish()
+			},
+
+			/*TypeError::UnexpectedField {
+				field_name,
+				expected_fields,
+				field_span,
+				base_span,
+			} => {
+				let mut builder = Report::build(ReportKind::Error, (source_id, field_span.into_range()))
+					.with_code("E0107")
+					.with_message(format!("Unexpected field `{field_name}` in record"))
+					.with_label(
+						Label::new((source_id, field_span.into_range()))
+							.with_message("not declared in target record schema")
+							.with_color(Color::Red),
+					)
+					.with_label(
+						Label::new((source_id, base_span.into_range()))
+							.with_message("target schema defined here")
+							.with_color(Color::Cyan),
+					);
+
+				if !expected_fields.is_empty() {
+					builder.set_note(format!("Allowed fields: {}", expected_fields.join(", ")));
+				}
+
+				builder.finish()
+			},*/
+
+			TypeError::NotARecord { actual_type, access_span } => {
+				Report::build(ReportKind::Error, (source_id, access_span.into_range()))
+					.with_code("E0108")
+					.with_message(format!("Cannot access field on non-record type `{}`", actual_type.inner))
+					.with_label(
+						Label::new((source_id, access_span.into_range()))
+							.with_message(format!("expression has type `{}`", actual_type.inner))
+							.with_color(Color::Red),
+					)
+					.finish()
+			},
+
+			TypeError::UnresolvedAlias { alias, span/*, similar*/ } => {
+				let report = Report::build(ReportKind::Error, (source_id, span.into_range()))
+					.with_code("E0105")
+					.with_message(format!("Unresolved type alias `{alias}`"))
+					.with_label(
+						Label::new((source_id, span.into_range()))
 							.with_message("not found in this scope")
 							.with_color(Color::Red),
 					);
 
-				if let Some(suggestion) = similar {
-					report = report.with_help(format!(
-						"A local binding with a similar name exists: `{}`",
-						suggestion.fg(Color::Yellow)
-					));
-				} else if !available.is_empty() && available.len() <= 6 {
-					report = report.with_note(format!(
-						"Available identifiers in this scope: {}",
-						available.join(", ").as_str().fg(Color::Cyan)
-					));
-				}
+				/*if let Some(suggestion) = similar {
+					builder.set_help(format!("Did you mean `{suggestion}`?"));
+				}*/
 
-				report.finish().eprint((source_id, Source::from(source_code))).unwrap();
+				report.finish()
 			},
 
-			Self::NotCallable {
-				found,
-				callee_span,
-				call_span,
-			} => {
-				let call_range: std::ops::Range<usize> = (*call_span).into();
-				let callee_range: std::ops::Range<usize> = (*callee_span).into();
-
-				let article = match found.chars().next() {
-					Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
-					_ => "a",
-				};
-
-				Report::build(ReportKind::Error, (source_id, call_range.clone()))
-					.with_code("E0110")
-					.with_message(format!(
-						"Expected a callable function or builtin, found {} {}",
-						article,
-						found.fg(Color::Red)
-					))
-					.with_label(
-						Label::new((source_id, callee_range))
-							.with_message(format!("this has type `{found}` and cannot be called"))
-							.with_color(Color::Red),
-					)
-					.with_label(
-						Label::new((source_id, call_range))
-							.with_message("cannot call non-function value")
-							.with_color(Color::Yellow),
-					)
-					.with_help("Only top-level functions, closures, and builtins can be invoked with `(...)`.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			Self::DuplicateArgument {
-				parameter_name,
+			TypeError::DuplicateAlias {
+				alias,
 				first_span,
 				duplicate_span,
-			} => {
-				let dup_range: std::ops::Range<usize> = (*duplicate_span).into();
-				let first_range: std::ops::Range<usize> = (*first_span).into();
+			} => Report::build(ReportKind::Error, (source_id, duplicate_span.into_range()))
+				.with_code("E0103")
+				.with_message(format!("Duplicate type alias `{alias}`"))
+				.with_label(
+					Label::new((source_id, duplicate_span.into_range()))
+						.with_message("redefined here")
+						.with_color(Color::Red),
+				)
+				.with_label(
+					Label::new((source_id, first_span.into_range()))
+						.with_message("first defined here")
+						.with_color(Color::Cyan),
+				)
+				.finish(),
 
-				Report::build(ReportKind::Error, (source_id, dup_range.clone()))
-					.with_code("E0113")
-					.with_message(format!("Duplicate argument {} provided", parameter_name.fg(Color::Yellow)))
-					.with_label(
-						Label::new((source_id, first_range))
-							.with_message("first supplied here")
-							.with_color(Color::Cyan),
-					)
-					.with_label(
-						Label::new((source_id, dup_range))
-							.with_message(format!("duplicate argument `{parameter_name}`"))
-							.with_color(Color::Red),
-					)
-					.with_help("Remove the redundant argument or provide it only once.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
+			TypeError::CyclicAlias { alias, span, cycle_path } => {
+				let cycle_str = cycle_path
+					.iter()
+					.map(|/*(name, _)*/ name| *name)
+					.chain(std::iter::once(*alias))
+					.collect::<Vec<_>>()
+					.join(" -> ");
+
+				let mut builder = Report::build(ReportKind::Error, (source_id, span.into_range()))
+					.with_code("E0104")
+					.with_message(format!("Cyclic dependency detected for type alias `{alias}`"))
+					.with_note(format!("Cycle: {cycle_str}"));
+
+				// Primary label on the culprit being resolved
+				builder.add_label(
+					Label::new((source_id, span.into_range()))
+						.with_message(format!("cycle closes here, forming loop: {cycle_str}"))
+						.with_color(Color::Red),
+				);
+
+				/*// Contextual labels highlighting each link in the chain
+				for (step_name, step_span) in cycle_path {
+					builder.add_label(
+						Label::new((source_id, step_span.into_range()))
+							.with_message(format!("references `{step_name}`"))
+							.with_color(Color::Yellow),
+					);
+				}*/
+
+				builder.finish()
 			},
 
-			Self::CannotIndex {
-				base_type,
-				base_span,
-				index_span,
-			} => {
-				let base_range: std::ops::Range<usize> = (*base_span).into();
-				let index_range: std::ops::Range<usize> = (*index_span).into();
-
-				Report::build(ReportKind::Error, (source_id, index_range.clone()))
-					.with_code("E0109")
-					.with_message(format!("Cannot index into value of type `{}`", base_type.fg(Color::Red)))
-					.with_label(
-						Label::new((source_id, base_range))
-							.with_message(format!("this expression has type `{base_type}`"))
-							.with_color(Color::Blue),
-					)
-					.with_label(
-						Label::new((source_id, index_range))
-							.with_message(format!("cannot index into `{base_type}`"))
-							.with_color(Color::Red),
-					)
-					.with_help("Subscript indexing `[i]` is only supported on lists.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			&Self::IndexOutOfBounds { index, len, span } => {
-				Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0002")
-					.with_message(format!("Index out of bounds: index {} for list of length {}", index, len))
-					.with_label(
-						Label::new((source_id, span.into_range()))
-							.with_message(format!("Valid index range is 0..{}", len))
-							.with_color(Color::Red),
-					)
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			&EvalError::TypeMismatch { expected, found, span } => {
-				Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0003")
-					.with_message(format!("Type mismatch: expected {}, found {}", expected, found))
-					.with_label(
-						Label::new((source_id, span.into_range()))
-							.with_message(format!("Evaluated to {} here", found))
-							.with_color(Color::Red),
-					)
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			&EvalError::MissingRequiredArgument {
-				function_name: func_name,
-				parameter_name: param_name,
-				span,
-			} => {
-				Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0010")
-					.with_message(format!("Missing required argument `{}` for function `{}`", param_name, func_name))
-					.with_label(
-						Label::new((source_id, span.into_range()))
-							.with_message(format!("Missing argument `{}`", param_name))
-							.with_color(Color::Red),
-					)
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			EvalError::UnexpectedNamedArgument {
-				function_name,
-				argument_name,
+			TypeError::UndefinedVariable {
+				name,
 				span,
 				similar,
 				available,
 			} => {
 				let mut report = Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0011")
-					.with_message(format!("Function `{}` has no parameter named `{}`", function_name, argument_name))
+					.with_code("E0112")
+					.with_message(format!("Cannot find value `{name}` in this scope"))
 					.with_label(
 						Label::new((source_id, span.into_range()))
-							.with_message("Unknown parameter")
+							.with_message("not found in scope")
 							.with_color(Color::Red),
 					);
 
 				if let Some(suggestion) = similar {
-					report.set_help(format!("Did you mean `{}`?", suggestion));
-				}
-				if !available.is_empty() {
-					report = report.with_note(format!("Available parameters: {}", available.join(", ").fg(Color::Cyan)));
+					report.set_help(format!("A local variable with a similar name exists: `{suggestion}`"));
+				} else if !available.is_empty() {
+					let sample = if available.len() > 6 {
+						format!("{}, ...", available[..6].join(", "))
+					} else {
+						available.join(", ")
+					};
+					report.set_note(format!("Available in current scope: [{sample}]"));
 				}
 
-				report.finish().eprint((source_id, Source::from(source_code))).unwrap();
+				report.finish()
 			},
 
-			Self::WrongNumberOfArguments {
-				function_name,
-				expected_min,
-				expected_max,
-				given,
-				span,
+			TypeError::NotCallable { actual_type, call_span } => Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+				.with_code("E0111")
+				.with_message(format!("Cannot call non-function type `{}`", actual_type.inner))
+				.with_label(
+					Label::new((source_id, call_span.into_range()))
+						.with_message(format!("expression has type `{}`", actual_type.inner))
+						.with_color(Color::Red),
+				)
+				.finish(),
+
+			TypeError::ArityMismatch {
+				call_span,
+				min_expected,
+				max_expected,
+				actual,
+				fn_span,
 			} => {
-				let expected = match expected_max {
-					Some(max) if max == expected_min => format!("{expected_min}"),
-					Some(max) => format!("{expected_min}..{max}"),
-					None => format!("at least {expected_min}"),
+				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range())).with_code("E0105");
+
+				let expected_str = if min_expected == max_expected {
+					format!("{min_expected}")
+				} else {
+					format!("{min_expected} to {max_expected}")
 				};
 
-				let plural = |n: usize| if n == 1 { "argument" } else { "arguments" };
+				report.set_message(format!(
+					"Function expected {expected_str} argument{}, but found {actual}",
+					if *max_expected == 1 { "" } else { "s" }
+				));
 
-				Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0114")
-					.with_message(format!(
-						"Wrong number of arguments for function {}: expected {}, found {}",
-						function_name.fg(Color::Cyan),
-						expected.as_str().fg(Color::Green),
-						given.fg(Color::Red),
-					))
-					.with_label(
-						Label::new((source_id, span.into_range()))
+				report.add_label(
+					Label::new((source_id, call_span.into_range()))
+						.with_message(format!("supplied {actual} argument{}", if *actual == 1 { "" } else { "s" }))
+						.with_color(Color::Red),
+				);
+
+				if let Some(target_fn_span) = fn_span {
+					report.add_label(
+						Label::new((source_id, target_fn_span.into_range()))
 							.with_message(format!(
-								"takes {} {}, but {} {} supplied",
-								expected,
-								plural(*expected_min),
-								given,
-								plural(*given),
+								"defined to take {expected_str} argument{}",
+								if *max_expected == 1 { "" } else { "s" }
 							))
-							.with_color(Color::Red),
-					)
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			EvalError::ReturnTypeMismatch {
-				function_name,
-				expected,
-				found,
-				type_span,
-				value_span,
-			} => {
-				let type_range: std::ops::Range<usize> = (*type_span).into();
-				let value_range: std::ops::Range<usize> = (*value_span).into();
-
-				Report::build(ReportKind::Error, (source_id, value_range.clone()))
-					.with_code("E0115")
-					.with_message(format!("Function {} returned an unexpected type", function_name.fg(Color::Cyan)))
-					.with_label(
-						Label::new((source_id, type_range))
-							.with_message(format!("expected `{}` due to this return type", expected.fg(Color::Blue)))
 							.with_color(Color::Blue),
-					)
-					.with_label(
-						Label::new((source_id, value_range))
-							.with_message(format!("evaluated to `{}` here", found.fg(Color::Red)))
-							.with_color(Color::Red),
-					)
-					.with_help(format!(
-						"Ensure the body evaluates to {} or update the `-> {}` annotation.",
-						expected.fg(Color::Green),
-						expected.fg(Color::Green)
-					))
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
+					);
+				}
+
+				if *actual < *min_expected {
+					let diff = min_expected - actual;
+					report.set_help(format!(
+						"Supply {diff} more required argument{} or use named parameters.",
+						if diff == 1 { "" } else { "s" }
+					));
+				} else {
+					let diff = actual - max_expected;
+					report.set_help(format!("Remove {diff} unexpected argument{}.", if diff == 1 { "" } else { "s" }));
+				}
+
+				report.finish()
 			},
 
-			Self::InvalidUnaryOperand {
-				op,
-				found,
-				expected,
-				operand_span,
-				span,
+			TypeError::MissingArgument {
+				name,
+				expected_type,
+				param_span,
+				call_span,
+				fn_span,
 			} => {
-				Report::build(ReportKind::Error, (source_id, span.into_range()))
-					.with_code("E0104")
-					.with_message(format!(
-						"Cannot apply unary operator {} to type {}",
-						op.as_str().fg(Color::Yellow),
-						found.fg(Color::Red)
-					))
+				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+					.with_code("E0109")
+					.with_message(format!("Missing required argument `{name}` of type `{expected_type}`"))
 					.with_label(
-						Label::new((source_id, (*operand_span).into()))
-							.with_message(format!(
-								"this expression has type {}, but {} expects {}",
-								found.fg(Color::Red),
-								op.as_str().fg(Color::Yellow),
-								expected.fg(Color::Green)
-							))
+						Label::new((source_id, call_span.into_range()))
+							.with_message(format!("missing argument `{name}: {expected_type}` in this invocation"))
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, span.into_range()))
-							.with_message(format!("operator `{}` cannot be applied here", op.as_str()))
+						Label::new((source_id, param_span.into_range()))
+							.with_message(format!("`{name}: {expected_type}` declared here without a default value"))
+							.with_color(Color::Blue),
+					);
+
+				if let Some(target_fn_span) = fn_span {
+					report.add_label(
+						Label::new((source_id, target_fn_span.into_range()))
+							.with_message("in this callable definition")
 							.with_color(Color::Yellow),
-					)
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
+					);
+				}
+
+				report.set_help(format!(
+					"Pass the missing argument by name (`{name} = ...`) or in its positional slot."
+				));
+
+				report.finish()
 			},
-
-			Self::InvalidBinaryOperand {
-				op,
-				lhs_type,
-				rhs_type,
-				lhs_span,
-				rhs_span,
-			} => {
-				let lhs_range: std::ops::Range<usize> = (*lhs_span).into();
-				let rhs_range: std::ops::Range<usize> = (*rhs_span).into();
-
-				Report::build(ReportKind::Error, (source_id, lhs_range.clone()))
-					.with_code("E0108")
-					.with_message(format!(
-						"Cannot apply binary operator `{}` to types `{}` and `{}`",
-						op.as_str().fg(Color::Yellow),
-						lhs_type.fg(Color::Red),
-						rhs_type.fg(Color::Red)
-					))
-					.with_label(
-						Label::new((source_id, lhs_range))
-							.with_message(format!("this operand has type `{lhs_type}`"))
-							.with_color(Color::Red),
-					)
-					.with_label(
-						Label::new((source_id, rhs_range))
-							.with_message(format!("this operand has type `{rhs_type}`"))
-							.with_color(Color::Red),
-					)
-					.with_help(format!("Binary operator `{}` requires compatible operand types.", op.as_str()))
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			Self::CannotAccessField {
-				base_type,
-				field_name,
-				base_span,
-				field_span,
-			} => {
-				let base_range: std::ops::Range<usize> = (*base_span).into();
-				let field_range: std::ops::Range<usize> = (*field_span).into();
-
-				Report::build(ReportKind::Error, (source_id, field_range.clone()))
-					.with_code("E0107")
-					.with_message(format!(
-						"Cannot access field `{}` on type `{}`",
-						field_name.fg(Color::Yellow),
-						base_type.fg(Color::Red)
-					))
-					.with_label(
-						Label::new((source_id, base_range))
-							.with_message(format!("this expression has type `{base_type}`"))
-							.with_color(Color::Blue),
-					)
-					.with_label(
-						Label::new((source_id, field_range))
-							.with_message(format!("field access `. {field_name}` is not valid on `{base_type}`"))
-							.with_color(Color::Red),
-					)
-					.with_help("Field access `.` is only supported on records.")
-					.finish()
-					.eprint((source_id, Source::from(source_code)))
-					.unwrap();
-			},
-
-			Self::MissingField {
-				field_name,
+			TypeError::UnexpectedArgument {
+				name,
+				span,
 				available,
 				similar,
-				base_span,
-				field_span,
+				expected_count,
+				actual_position,
 			} => {
-				let base_range: std::ops::Range<usize> = (*base_span).into();
-				let field_range: std::ops::Range<usize> = (*field_span).into();
+				let mut report = Report::build(ReportKind::Error, (source_id, span.into_range())).with_code("E0106");
 
-				let mut report = Report::build(ReportKind::Error, (source_id, field_range.clone()))
-					.with_code("E0106")
-					.with_message(format!("No field `{}` on record", field_name.fg(Color::Red)))
-					.with_label(
-						Label::new((source_id, base_range))
-							.with_message("record defined or evaluated here")
-							.with_color(Color::Blue),
-					)
-					.with_label(
-						Label::new((source_id, field_range))
-							.with_message(format!("field `{}` does not exist", field_name))
+				if let Some(arg_name) = name {
+					// --- Case 1: Unexpected Named Argument ---
+					report.set_message(format!("Unknown named argument `{arg_name}`"));
+					report.add_label(
+						Label::new((source_id, span.into_range()))
+							.with_message(format!("unexpected argument `{arg_name}`"))
 							.with_color(Color::Red),
 					);
 
-				if let Some(suggestion) = similar {
-					report = report.with_help(format!("A field with a similar name exists: `{}`", suggestion.fg(Color::Yellow)));
-				} else if !available.is_empty() {
-					report = report.with_note(format!("Available fields on this record: {}", available.join(", ").fg(Color::Cyan)));
+					if let Some(suggested) = similar {
+						report.set_help(format!("A parameter with a similar name exists: did you mean `{suggested}`?"));
+					} else if !available.is_empty() {
+						report.set_note(format!("Available parameters: {}", available.join(", ")));
+					} else {
+						report.set_note("This function takes no parameters.");
+					}
+				} else {
+					// --- Case 2: Extraneous Positional Argument ---
+					let pos_str = actual_position.map(|p| format!(" (argument #{p})")).unwrap_or_default();
+
+					report.set_message(format!("Too many positional arguments: expected at most {expected_count}"));
+					report.add_label(
+						Label::new((source_id, span.into_range()))
+							.with_message(format!("unexpected extra argument{pos_str}"))
+							.with_color(Color::Red),
+					);
+
+					if *expected_count == 0 {
+						report.set_help("This function takes no arguments.");
+					} else {
+						report.set_help(format!(
+							"Function expects {expected_count} parameter(s): [{}]",
+							available.join(", ")
+						));
+					}
 				}
 
-				report.finish().eprint((source_id, Source::from(source_code))).unwrap();
+				report.finish()
 			},
-		}
+
+			TypeError::DuplicateArgument {
+				parameter_name,
+				first_span,
+				duplicate_span,
+			} => Report::build(ReportKind::Error, (source_id, duplicate_span.into_range()))
+				.with_code("E0115")
+				.with_message(format!("Argument `{parameter_name}` passed multiple times"))
+				.with_label(
+					Label::new((source_id, duplicate_span.into_range()))
+						.with_message("duplicate argument provided here")
+						.with_color(Color::Red),
+				)
+				.with_label(
+					Label::new((source_id, first_span.into_range()))
+						.with_message("first passed here")
+						.with_color(Color::Cyan),
+				)
+				.finish(),
+
+			TypeError::PositionalAfterNamedArgument {
+				positional_span,
+				named_span,
+				named_name,
+			} => Report::build(ReportKind::Error, (source_id, positional_span.into_range()))
+				.with_code("E0108")
+				.with_message("Positional argument cannot follow a named argument")
+				.with_label(
+					Label::new((source_id, positional_span.into_range()))
+						.with_message("positional argument not allowed here")
+						.with_color(Color::Red),
+				)
+				.with_label(
+					Label::new((source_id, named_span.into_range()))
+						.with_message(format!("keyword arguments started here with `{named_name}`"))
+						.with_color(Color::Blue),
+				)
+				.with_help(
+					"Move all positional arguments before named arguments, or specify this parameter by name: `param_name = ...`.",
+				)
+				.finish(),
+
+			TypeError::UnexpectedNamedArgument {
+				name,
+				available,
+				similar,
+				fn_span,
+			} => {
+				let mut report = Report::build(ReportKind::Error, (source_id, name.span.into_range()))
+					.with_code("E0106")
+					.with_message(format!("Unexpected named argument `{}`", name.inner))
+					.with_label(
+						Label::new((source_id, name.span.into_range()))
+							.with_message(format!("unknown parameter `{}`", name.inner))
+							.with_color(Color::Red),
+					);
+
+				if let Some(target_fn_span) = fn_span {
+					report.add_label(
+						Label::new((source_id, target_fn_span.into_range()))
+							.with_message("parameters declared here")
+							.with_color(Color::Blue),
+					);
+				}
+
+				if let Some(suggestion) = similar {
+					report.set_help(format!("A parameter with a similar name exists: did you mean `{suggestion}`?"));
+				} else if !available.is_empty() {
+					report.set_note(format!("Available parameters: {}", available.join(", ")));
+				} else {
+					report.set_note("This function takes no parameters.");
+				}
+
+				report.finish()
+			},
+			/*TypeError::TooManyArguments {
+				expected,
+				actual,
+				call_span,
+				surplus_spans,
+				fn_span,
+			} => {
+				let excess = actual - expected;
+				let s_expected = if *expected == 1 { "" } else { "s" };
+				let s_excess = if excess == 1 { "" } else { "s" };
+
+				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+					.with_code("E0107")
+					.with_message(format!("Function takes {expected} argument{s_expected} but {actual} were supplied"))
+					.with_label(
+						Label::new((source_id, call_span.into_range()))
+							.with_message(format!("call supplied {actual} arguments"))
+							.with_color(Color::Red),
+					);
+
+				// Highlight each surplus argument directly
+				for (i, span) in surplus_spans.iter().enumerate() {
+					report.add_label(
+						Label::new((source_id, span.into_range()))
+							.with_message(format!("unexpected argument #{}", expected + i + 1))
+							.with_color(Color::Yellow),
+					);
+				}
+
+				if let Some(target_fn_span) = fn_span {
+					report.add_label(
+						Label::new((source_id, target_fn_span.into_range()))
+							.with_message(format!("defined to take {expected} argument{s_expected} here"))
+							.with_color(Color::Blue),
+					);
+				}
+
+				report.set_help(format!("Remove the {excess} superfluous argument{s_excess}."));
+
+				report.finish()
+			},*/
+
+			TypeError::InvalidUnaryOp { op, operand_type, span } => Report::build(ReportKind::Error, (source_id, span.into_range()))
+				.with_code("E0116")
+				.with_message(format!("Operator `{op:?}` cannot be applied to type `{}`", operand_type.inner))
+				.with_label(
+					Label::new((source_id, operand_type.span.into_range()))
+						.with_message(format!("has type `{}`", operand_type.inner))
+						.with_color(Color::Red),
+				)
+				.finish(),
+
+			TypeError::InvalidBinaryOp { op, lhs, rhs, span } => Report::build(ReportKind::Error, (source_id, span.into_range()))
+				.with_code("E0117")
+				.with_message(format!(
+					"Operator `{op:?}` cannot be applied to types `{}` and `{}`",
+					lhs.inner, rhs.inner
+				))
+				.with_label(
+					Label::new((source_id, lhs.span.into_range()))
+						.with_message(format!("left operand has type `{}`", lhs.inner))
+						.with_color(Color::Cyan),
+				)
+				.with_label(
+					Label::new((source_id, rhs.span.into_range()))
+						.with_message(format!("right operand has type `{}`", rhs.inner))
+						.with_color(Color::Red),
+				)
+				.finish(),
+
+			TypeError::NotIterable {
+				actual_type,
+				span,
+				op_span,
+			} => Report::build(ReportKind::Error, (source_id, span.into_range()))
+				.with_code("E0120")
+				.with_message(format!("Cannot apply pipe-map `|>>` to non-iterable type `{}`", actual_type.inner))
+				.with_label(
+					Label::new((source_id, span.into_range()))
+						.with_message(format!("this has type `{}`, expected a collection", actual_type.inner))
+						.with_color(Color::Red),
+				)
+				.with_label(
+					Label::new((source_id, op_span.into_range()))
+						.with_message("pipe-map `|>>` maps over items in a collection")
+						.with_color(Color::Cyan),
+				)
+				.with_help("Did you mean to use regular pipe `|>` instead of pipe-map `|>>`?")
+				.finish(),
+
+			TypeError::NotIndexable {
+				base_type,
+				base_span,
+				index_span,
+			} => Report::build(ReportKind::Error, (source_id, base_span.into_range()))
+				.with_code("E0117")
+				.with_message(format!("Cannot index into value of type `{}`", base_type.inner))
+				.with_label(
+					Label::new((source_id, base_span.into_range()))
+						.with_message(format!("this has type `{}`", base_type.inner))
+						.with_color(Color::Red),
+				)
+				.with_label(
+					Label::new((source_id, index_span.into_range()))
+						.with_message("index access `[...]` requires a List or collection")
+						.with_color(Color::Cyan),
+				)
+				.finish(),
+
+			TypeError::IndexOutOfBounds {
+				index,
+				len,
+				index_span,
+				collection_span,
+			} => {
+				let mut report = Report::build(ReportKind::Error, (source_id, index_span.into_range()))
+					.with_code("E0123")
+					.with_message(format!("Index out of bounds: index is {index}, but collection length is {len}"))
+					.with_label(
+						Label::new((source_id, index_span.into_range()))
+							.with_message(format!("index {index} is out of range"))
+							.with_color(Color::Red),
+					)
+					.with_label(
+						Label::new((source_id, collection_span.into_range()))
+							.with_message(format!("this list has a length of {len}"))
+							.with_color(Color::Blue),
+					);
+
+				if *len == 0 {
+					report.set_help("The list is empty; no index is valid.");
+				} else if *index < 0 {
+					report.set_help("Indices must be non-negative integers starting from 0.");
+				} else {
+					report.set_help(format!("Valid indices for this collection are in the range `0..{}`.", len - 1));
+				}
+
+				report.finish()
+			},
+		};
+		let _ = report.eprint((source_id, Source::from(source_code)));
 	}
 }

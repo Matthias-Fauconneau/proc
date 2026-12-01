@@ -8,9 +8,9 @@ Built with [Chumsky](https://github.com/zesterer/chumsky) parser combinators and
 
 ## Features
 
-- **Pure Structural Record Typing:** Transparent type aliases (`type Vec3 = { x: float, y: float, z: float }`) with zero runtime overhead and canonical alphabetical key resolution. No nominal struct boilerplate.
+- **Pure Structural Record Typing:** Transparent type aliases (`type Vec3 = ( x: float, y: float, z: float )`) with zero runtime overhead and canonical alphabetical key resolution. No nominal struct boilerplate.
 - **Direct Binary GLB Emission:** Compiles surface grids and solid geometries directly into binary glTF buffers with standard vertex attributes (`POSITION`, `COLOR_0`, `NORMAL`).
-- **Deterministic Procedural Math:** Stateless SplitMix64 pseudo-random generation (`math::rand(seed: int, index: int)`) ensures exact byte-level mesh reproducibility across platforms.
+- **Deterministic Procedural Math:** Stateless SplitMix64 pseudo-random generation (`rand(seed: int, index: int)`) ensures exact byte-level mesh reproducibility across platforms.
 - **Strict Lexical Scoping:** Cactus stack environment with zero-allocation child frames (`enter_scope()`) preventing variable leaks between sweeps, loops, and pipeline stages.
 - **Rich Multi-Span Diagnostics:** Ariadne-powered error reporting with dual spans, Levenshtein typo candidate suggestions, and cycle tracing for recursive type aliases.
 - **Pipeline Syntax:** Native support for scalar pipelines (`|>`) and parametric grid sweeps (`|>>`).
@@ -23,10 +23,10 @@ Built with [Chumsky](https://github.com/zesterer/chumsky) parser combinators and
 ### Types & Record Aliases
 Records are anonymous, open, and purely structural. Fields are sorted canonically during parsing and type registration:
 
-```cad
-type Vec3   = { x: float, y: float, z: float };
-type Color  = { r: float, g: float, b: float };
-type Vertex = { pos: Vec3, color: Color };
+```ulam
+type Vec3   = ( x: float, y: float, z: float );
+type Color  = ( r: float, g: float, b: float );
+type Vertex = ( pos: Vec3, color: Color );
 ```
 
 ### Deterministic PRNG
@@ -81,7 +81,7 @@ Error[E0115]: Function `leaf_vertex` returned value of unexpected type
    │
  88 │ fn leaf_vertex(u: float) -> Vertex {
     │                             ────── expected `Vertex` due to this return type annotation
- 89 │     { pos: { x: 0.0, y: u } }
+ 89 │     ( pos: ( x: 0.0, y: u ) )
     │     ───────────────────────── this expression produces `{ pos: { x: float, y: float } }`
 ────╯
 ```

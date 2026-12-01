@@ -1,21 +1,19 @@
 use std::{cell::RefCell, rc::Rc, collections::HashMap};
-use crate::eval::EvaluatedArg;
-
 use super::{
 	ast::{
 		Item, Program,
 		span::{Span, Spanned},
 	},
-	error::{Result, EvalError},
+	error::Result,
 	Value,
-	call::invoke_callable,
 	types::TypeRegistry,
+	EvaluatedArg, TypeError,
 };
 
 /// An individual lexical scope level storing local bindings.
 #[derive(Debug, Default)]
 pub struct Scope<'t> {
-	pub bindings: HashMap<&'t str, Value<'t>>,
+	pub bindings: HashMap<&'t str, Spanned<Value<'t>>>,
 	pub parent: Option<Rc<RefCell<Scope<'t>>>>,
 }
 
@@ -64,16 +62,16 @@ impl<'t> Environment<'t> {
 	}
 
 	/// Defines or shadows a variable binding in the current innermost scope.
-	pub fn define(&mut self, name: &'t str, value: Value<'t>) { self.current.borrow_mut().bindings.insert(name, value); }
+	//pub fn define(&self, name: &'t str, value: Value<'t>) { self.current.borrow_mut().bindings.insert(name, value); }
 
 	/// Looks up a variable by walking upward through parent scopes.
-	pub fn get(&self, name: &str) -> Option<Value<'t>> {
+	pub fn get(&self, name: &str) -> Option<Spanned<Value<'t>>> {
 		let mut curr = Some(Rc::clone(&self.current));
 
 		while let Some(scope_rc) = curr {
 			let scope = scope_rc.borrow();
-			if let Some(val) = scope.bindings.get(name) {
-				return Some(val.clone());
+			if let Some(value) = scope.bindings.get(name) {
+				return Some(value.clone());
 			}
 			curr = scope.parent.as_ref().map(Rc::clone);
 		}
@@ -102,15 +100,15 @@ impl<'t> Environment<'t> {
 
 	/// Looks up a variable, returning a rich `UnboundVariable` error with
 	/// Levenshtein typo suggestion if the symbol does not exist.
-	pub fn lookup(&self, name: &'t str, span: Span) -> Result<'t> {
-		if let Some(val) = self.get(name) {
-			return Ok(val);
+	pub fn lookup(&self, name: &'t str, span: Span) -> Result<'t, Spanned<Value<'t>>> {
+		if let Some(value) = self.get(name) {
+			return Ok(value);
 		}
 
 		let available = self.visible_names();
 		let similar = super::error::find_similar(name, &available);
 
-		Err(EvalError::UnboundVariable {
+		Err(TypeError::UndefinedVariable {
 			name,
 			available,
 			similar,
@@ -123,26 +121,28 @@ impl<'t> Environment<'t> {
 		// --- Pass 1: Hoist type aliases and register signatures ---
 		for item in &program.items {
 			if let Spanned {
-				node: Item::TypeAlias { name, target },
+				inner: Item::TypeAlias { name, target },
 				..
 			} = item
 			{
-				self.type_registry.borrow_mut().define(name.node, target.node.clone(), name.span)?;
+				self.type_registry
+					.borrow_mut()
+					.define(name.inner, target.inner.clone(), name.span)?;
 			}
 		}
 
 		// Validate that all aliases resolve without cycles
-		for (_name, (ty, span)) in &self.type_registry.borrow().aliases {
-			self.type_registry.borrow().resolve(ty, *span)?;
+		for (_name, ty) in &self.type_registry.borrow().aliases {
+			self.type_registry.borrow().resolve_type(ty)?;
 		}
 
 		// --- Pass 2: Bind top-level lets and functions ---
-		for Spanned{node:item,..} in &program.items {
+		for Spanned { inner: item, .. } in &program.items {
 			match item {
-				Item::TypeAlias{..} => {}, // Already hoisted
-				Item::Binding { name, value, .. } => {
-					let evaluated = self.eval_expr(value)?;
-					self.define(name.node, evaluated);
+				Item::TypeAlias { .. } => {}, // Already hoisted
+				Item::Binding { name, expr, .. } => {
+					let evaluated = self.eval_expr(expr)?;
+					self.bind(name.inner, Spanned::new(evaluated,expr.span));
 				},
 				Item::FunctionDef {
 					name,
@@ -151,13 +151,13 @@ impl<'t> Environment<'t> {
 					body,
 				} => {
 					let func_val = Value::Function {
-						name: Some(name.node),
+						name: Some(name.inner),
 						parameters: parameters.clone(),
 						return_type: return_type.clone(),
 						body: Rc::new(body.clone()),
 						captured_env: self.clone(), // Snapshot lexical environment
 					};
-					self.define(name.node, func_val);
+					self.bind(name.inner, Spanned::new(func_val, body.span));
 				},
 			}
 		}
@@ -167,6 +167,6 @@ impl<'t> Environment<'t> {
 	/// Invokes a zero-argument top-level entry point function by name (e.g., "main").
 	pub fn invoke_entry(&mut self, entry_name: &'t str, span: Span, args: &[EvaluatedArg<'t>]) -> Result<'t> {
 		let callee = self.lookup(entry_name, span)?.clone();
-		invoke_callable(&callee, args, span)
+		self.invoke_callable(callee, args, span)
 	}
 }

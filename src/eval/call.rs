@@ -1,9 +1,14 @@
-use super::{Result, span::Span, Parameter, CallArg, Value, Environment, EvalError, HashMap};
+use super::{
+	Result,
+	span::{Span, Spanned},
+	Parameter, CallArg, Value, Environment, TypeError, Type, TypeKind, Expr,
+	error::find_similar,
+};
 
 #[derive(Debug, Clone)]
 pub struct EvaluatedArg<'t> {
-	pub name: Option<&'t str>,
-	pub value: Value<'t>,
+	pub name: Option<Spanned<&'t str>>,
+	pub value: Spanned<Value<'t>>,
 	pub span: Span,
 }
 impl<'t> EvaluatedArg<'t> {
@@ -22,174 +27,341 @@ impl<'t> Environment<'t> {
 			.iter()
 			.map(|arg| {
 				Ok(EvaluatedArg {
-					name: arg.name,
-					value: self.eval_expr(&arg.value)?,
-					span: arg.value.span,
+					name: arg.name.map(|name| Spanned::new(name.inner, arg.expr.span)),
+					value: Spanned::new(self.eval_expr(&arg.expr)?, arg.expr.span),
+					span: arg.expr.span,
 				})
 			})
 			.try_collect()?)
 	}
 }
 
-/// Binds evaluated arguments to declared parameters in a new child execution scope.
-///
-/// Order of precedence and checks:
-/// 1. Reject duplicate keyword arguments provided directly at the call site.
-/// 2. Validate total argument count against required and optional bounds.
-/// 3. Map positional arguments to positional parameter slots.
-/// 4. Map named arguments to matching parameters; flag duplicates if already assigned positionally.
-/// 5. Evaluate parameter default expressions within the call scope for unassigned parameters.
-/// 6. Ensure all required parameters are resolved.
-/// 7. Reject extraneous named arguments with Levenshtein suggestions.
-pub fn bind_parameters<'t>(
-	function_name: &'t str,
-	parameters: &[Parameter<'t>],
-	arguments: &[EvaluatedArg<'t>],
-	call_span: Span,
-	parent_env: &Environment<'t>,
-) -> Result<'t, Environment<'t>> {
-	let min_params = parameters.iter().filter(|p| p.default.is_none()).count();
-	let max_params = parameters.len();
-
-	// 1. Enforce overall arity bounds
-	if arguments.len() < min_params || arguments.len() > max_params {
-		return Err(EvalError::WrongNumberOfArguments {
-			function_name,
-			expected_min: min_params,
-			expected_max: Some(max_params),
-			given: arguments.len(),
-			span: call_span,
-		});
-	}
-
-	// 2. Reject duplicate named arguments in the call site: foo(x: 1, x: 2)
-	let mut seen_named: HashMap<&'t str, Span> = HashMap::with_capacity(arguments.len());
-	for arg in arguments {
-		if let Some(arg_name) = arg.name {
-			if let Some(first_span) = seen_named.insert(arg_name, arg.span) {
-				return Err(EvalError::DuplicateArgument {
-					parameter_name: arg_name,
-					first_span,
-					duplicate_span: arg.span,
-				});
-			}
-		}
-	}
-
-	// 3. Prepare child scope and track bound parameter sites
-	let mut call_scope = parent_env.enter_scope();
-	let mut bound_params: HashMap<&'t str, (Value<'t>, Span)> = HashMap::with_capacity(parameters.len());
-
-	let unnamed_args: Vec<&EvaluatedArg<'t>> = arguments.iter().filter(|a| a.name.is_none()).collect();
-
-	// 4. Bind positional arguments
-	for (i, arg) in unnamed_args.into_iter().enumerate() {
-		if let Some(param) = parameters.get(i) {
-			bound_params.insert(param.name, (arg.value.clone(), arg.span));
-		}
-	}
-
-	// 5. Bind named arguments and detect collisions with positional ones: foo(1, x: 2)
-	for arg in arguments {
-		if let Some(arg_name) = arg.name {
-			if let Some(param) = parameters.iter().find(|p| p.name == arg_name) {
-				if let Some((_, first_span)) = bound_params.get(param.name) {
-					return Err(EvalError::DuplicateArgument {
-						parameter_name: arg_name,
-						first_span: *first_span,
-						duplicate_span: arg.span,
-					});
-				}
-				bound_params.insert(param.name, (arg.value.clone(), arg.span));
-			}
-		}
-	}
-
-	// 6. Resolve defaults for unbound parameters and inject into scope
-	for parameter in parameters {
-		let parameter_name = parameter.name;
-
-		let val = match bound_params.remove(parameter_name) {
-			Some((v, _)) => v,
-			None => {
-				if let Some(default_expr) = &parameter.default {
-					call_scope.eval_expr(default_expr)?
-				} else {
-					return Err(EvalError::MissingRequiredArgument {
-						function_name,
-						parameter_name,
-						span: call_span,
-					});
-				}
-			},
-		};
-
-		call_scope.define(parameter_name, val);
-	}
-
-	// 7. Verify no unrecognized named arguments were passed
-	for argument in arguments {
-		if let Some(argument_name) = argument.name {
-			if !parameters.iter().any(|p| p.name == argument_name) {
-				let available = parameters.iter().map(|p| p.name).collect::<Vec<_>>();
-				let similar = super::error::find_similar(argument_name, &available);
-
-				return Err(EvalError::UnexpectedNamedArgument {
-					function_name,
-					argument_name,
-					available,
-					span: argument.span,
-					similar,
-				});
-			}
-		}
-	}
-
-	Ok(call_scope)
+/// Resolved parameter binding ready for type assertion and scope insertion.
+#[derive(Clone, Debug)]
+pub struct BoundArg<'t> {
+	pub param_name: &'t str,
+	#[allow(unused)] pub param_span: Span,
+	pub value: Spanned<Value<'t>>,
+	#[allow(unused)] pub is_default: bool,
 }
 
-/// Invokes a callable runtime value (`Function` or `Builtin`).
-pub fn invoke_callable<'t>(
-	callee: &Value<'t>,
-	args: &[EvaluatedArg<'t>],
-	call_span: Span,
-) -> Result<'t> {
-	match callee {
-		Value::Function {
-			name,
-			parameters,
-			return_type,
-			body,
-			captured_env,
-		} => {
-			let func_label = name.unwrap_or("<closure>");
-			let mut call_scope = bind_parameters(func_label, parameters, args, call_span, captured_env)?;
+impl<'t> Environment<'t> {
+	/// Matches evaluated arguments against function parameters.
+	///
+	/// Rules enforced:
+	/// - Positional arguments must appear before any named arguments.
+	/// - Named arguments map to their matching parameter declaration.
+	/// - Unexpected named arguments trigger Damerau-Levenshtein suggestions.
+	/// - Duplicate arguments produce dual-span diagnostics (`first_span` and `duplicate_span`).
+	/// - Unfilled parameters evaluate their default expression fallback in `self`.
+	/// - Missing parameters without defaults report `MissingArgument`.
+	pub fn bind_parameters(
+		&mut self,
+		parameters: &[Parameter<'t>],
+		args: &[EvaluatedArg<'t>],
+		call_span: Span,
+		fn_span: Option<Span>,
+	) -> Result<'t, Vec<BoundArg<'t>>> {
+		// Track populated slots: None indicates an unfilled parameter
+		let mut bound: Vec<Option<BoundArg<'t>>> = vec![None; parameters.len()];
+		let mut named_mode: Option<(Span, &'t str)> = None;
 
-			// 1. Evaluate body
-			let return_value = call_scope.eval_expr(body)?;
+		for arg in args {
+			if let Some(ref name) = arg.name {
+				named_mode = Some((arg.span.clone(), name.inner));
 
-			// 2. Validate return type contract if specified
-			if let Some(expected_type) = return_type {
-				if !return_value.matches_type(&expected_type.node, &captured_env.type_registry.borrow(), call_span)? {
-					return Err(EvalError::ReturnTypeMismatch {
-						function_name: func_label,
-						expected: expected_type.node.to_string(),
-						found: return_value.type_name(),
-						type_span: expected_type.span,
-						value_span: body.span,
-					});
+				// Match against formal parameter declarations
+				let param_idx = parameters.iter().position(|p| p.name.inner == name.inner);
+
+				match param_idx {
+					Some(idx) => {
+						// Check if slot was already filled (either by positional or earlier named arg)
+						if let Some(ref existing) = bound[idx] {
+							return Err(TypeError::DuplicateArgument {
+								parameter_name: name.inner,
+								first_span: existing.value.span,
+								duplicate_span: arg.span,
+							});
+						}
+
+						bound[idx] = Some(BoundArg {
+							param_name: parameters[idx].name.inner,
+							param_span: parameters[idx].name.span.clone(),
+							value: arg.value.clone(),
+							is_default: false,
+						});
+					},
+					None => {
+						// Typo recovery over valid parameter names
+						let available: Vec<&'t str> = parameters.iter().map(|p| p.name.inner).collect();
+						let similar = find_similar(name.inner, &available);
+
+						return Err(TypeError::UnexpectedArgument {
+							name: Some(name.inner),
+							span: name.span.clone(),
+							expected_count: available.len(),
+							available,
+							similar,
+							actual_position: None,
+						});
+					},
+				}
+			} else {
+				// Positional argument encountered after a named argument
+				if let Some((named_span, named_name)) = named_mode {
+		            return Err(TypeError::PositionalAfterNamedArgument {
+		                positional_span: arg.span.clone(),
+		                named_span,
+		                named_name,
+		            });
+		        }
+										
+				// Locate the next vacant parameter slot
+				let next_free = bound.iter().position(|slot| slot.is_none());
+				match next_free {
+					Some(idx) if idx < parameters.len() => {
+						bound[idx] = Some(BoundArg {
+							param_name: parameters[idx].name.inner,
+							param_span: parameters[idx].name.span.clone(),
+							value: arg.value.clone(),
+							is_default: false,
+						});
+					},
+					_ => {
+						// More positional arguments provided than parameters available
+						return Err(TypeError::UnexpectedArgument {
+							name: None,
+							span: arg.span.clone(),
+							expected_count: parameters.len(),
+							available: parameters.iter().map(|p| p.name.inner).collect(),
+							similar: None,
+							actual_position: None,
+						});
+					},
 				}
 			}
+		}
 
-			Ok(return_value)
-		},
+		// Resolve unfilled parameter slots: evaluate defaults or report missing
+		let mut final_args = Vec::with_capacity(parameters.len());
+		for (idx, slot) in bound.into_iter().enumerate() {
+			match slot {
+				Some(b) => final_args.push(b),
+				None => {
+					let param = &parameters[idx];
+					if let Some(ref default_expr) = param.default {
+						let def_val = self.eval_expr(default_expr)?;
+						final_args.push(BoundArg {
+							param_name: param.name.inner,
+							param_span: param.name.span.clone(),
+							value: Spanned::new(def_val, default_expr.span.clone()),
+							is_default: true,
+						});
+					} else {
+						// In a strict static type system, param.ty is mandatory Spanned<Type<'t>>
+						let expected_type = self.type_registry.borrow().resolve_type(&param.ty)?;
 
-		Value::Builtin { implementation, .. } => implementation(args, call_span),
+						return Err(TypeError::MissingArgument {
+							name: param.name.inner,
+							expected_type,
+							param_span: param.name.span.clone(),
+							call_span: call_span.clone(),
+							fn_span,
+						});
+					}
+				},
+			}
+		}
 
-		other => Err(EvalError::NotCallable {
-			found: other.type_name(),
-			callee_span: call_span,
-			call_span,
-		}),
+		Ok(final_args)
+	}
+}
+
+impl<'t> Environment<'t> {
+	/// Validates that a runtime value conforms to an expected type specification.
+	///
+	/// Resolves aliases, verifies structural subtyping for records and lists,
+	/// and reports precise mismatched spans if validation fails.
+	pub fn assert_value_type(&self, value: &Spanned<Value<'t>>, expected_ty: &Spanned<Type<'t>>) -> Result<'t, ()> {
+		let canonical_expected = self.type_registry.borrow().resolve_type(expected_ty)?;
+
+		if self.value_matches_type(&value.inner, &canonical_expected)? {
+			Ok(())
+		} else {
+			let actual_type = value.inner.type_of();
+			Err(TypeError::Mismatch {
+				expected: Spanned::new(canonical_expected, value.span),
+				actual: Spanned::new(actual_type, expected_ty.span),
+			})
+		}
+	}
+
+	/// Structural type conformance check.
+	fn value_matches_type(&self, value: &Value<'t>, expected: &Type<'t>) -> Result<'t, bool> {
+		match (&expected.kind, value) {
+			// Primitives
+			(TypeKind::Float, Value::Float(_)) => Ok(true),
+			(TypeKind::Integer, Value::Integer(_)) => Ok(true),
+			(TypeKind::Bool, Value::Bool(_)) => Ok(true),
+
+			// List checking (homogeneous validation of elements)
+			(TypeKind::List(expected_elem), Value::List(items)) => {
+				let canonical_elem = self.type_registry.borrow().resolve_type(expected_elem)?;
+				for item in items {
+					if !self.value_matches_type(item, &canonical_elem)? {
+						return Ok(false);
+					}
+				}
+				Ok(true)
+			},
+
+			// Structural Record checking (width & depth subtyping)
+			(TypeKind::Record(expected_fields), Value::Record(actual_fields)) => {
+				for (field_name, expected_field_ty) in expected_fields {
+					match actual_fields.iter().find(move |(k, _)| k == field_name).map(|(_, v)| v) {
+						Some(field_val) => {
+							let canonical_field_ty = self.type_registry.borrow().resolve_type(expected_field_ty)?;
+							if !self.value_matches_type(field_val, &canonical_field_ty)? {
+								return Ok(false);
+							}
+						},
+						// Missing required field
+						None => return Ok(false),
+					}
+				}
+				Ok(true)
+			},
+
+			// Function signatures
+			(
+				TypeKind::Function {
+					parameter_types: expected_parameters,
+					return_type: expected_return,
+				},
+				Value::Function {
+					parameters: actual_parameters,
+					return_type: actual_return,
+					..
+				},
+			) => {
+				if expected_parameters.len() != actual_parameters.len() {
+					return Ok(false);
+				}
+
+				// Check parameter types
+				for (expected_parameter, actual_parameter) in expected_parameters.iter().zip(actual_parameters.iter()) {
+					let exp_resolved = self.type_registry.borrow().resolve_type(expected_parameter)?;
+					let act_resolved = self.type_registry.borrow().resolve_type(&actual_parameter.ty)?;
+					if exp_resolved != act_resolved {
+						return Ok(false);
+					}
+				}
+
+				// Check return type
+				let exp_ret_resolved = self.type_registry.borrow().resolve_type(expected_return)?;
+				let act_ret_resolved = self.type_registry.borrow().resolve_type(actual_return)?;
+				if exp_ret_resolved != act_ret_resolved {
+					return Ok(false);
+				}
+
+				Ok(true)
+			},
+
+			_ => Ok(false),
+		}
+	}
+
+	/// Binds a name to a runtime value in the current (innermost) scope frame.
+	/// Operates via `&self` through interior mutability.
+	#[inline]
+	pub fn bind(&self, name: &'t str, value: Spanned<Value<'t>>) { self.current.borrow_mut().bindings.insert(name, value); }
+
+	/// Evaluates and invokes a call expression (`callee(args...)`).
+	///
+	/// - Evaluates `callee` into a runtime `Value<'t>`.
+	/// - Eagerly evaluates all argument expressions via `eval_call_args`.
+	/// - Dispatches to `invoke_callable` for slot binding, type checks, and execution.
+	#[allow(unused)] pub fn invoke_call(&mut self, callee: &Spanned<Expr<'t>>, args: &[Spanned<CallArg<'t>>], call_span: Span) -> Result<'t, Value<'t>> {
+		// 1. Evaluate callee expression in caller scope
+		let callee_val = self.eval_expr(callee)?;
+		let spanned_callee = Spanned::new(callee_val, callee.span.clone());
+
+		// 2. Evaluate arguments eagerly left-to-right
+		let evaluated_args = self.eval_call_args(args)?;
+
+		// 3. Delegate to callable dispatcher
+		self.invoke_callable(spanned_callee, &evaluated_args, call_span)
+	}
+
+	/// Evaluates call arguments in caller scope while preserving
+	/// keyword name labels and value spans.
+	#[allow(unused)] pub fn eval_call_args(&mut self, call_args: &[Spanned<CallArg<'t>>]) -> Result<'t, Vec<EvaluatedArg<'t>>> {
+		call_args.into_iter().map(|arg| {
+			let val = self.eval_expr(&arg.inner.expr)?;
+			let full_span = match &arg.inner.name {
+                Some(name) => (name.span.start..arg.inner.expr.span.end).into(),
+                None => arg.inner.expr.span,
+            };
+			Ok(EvaluatedArg {
+				name: arg.inner.name,
+				value: Spanned::new(val, arg.inner.expr.span),
+				span: full_span
+			})
+		}).try_collect()
+	}
+
+	/// Dispatches execution to a callable `Value<'t>` using pre-evaluated arguments.
+	pub fn invoke_callable(
+		&mut self,
+		callee_value: Spanned<Value<'t>>,
+		evaluated_args: &[EvaluatedArg<'t>],
+		call_span: Span,
+	) -> Result<'t, Value<'t>> {
+		match callee_value.inner {
+			Value::Function {
+				name: _,
+				parameters,
+				return_type,
+				body,
+				captured_env,
+			} => {
+				let fn_span = parameters
+					.first()
+					.map(|p| (p.name.span.start..body.span.end).into())
+					.unwrap_or_else(|| body.span.clone());
+
+				// 1. Bind EvaluatedArg items into parameter slots
+				let bound_args = self.bind_parameters(&parameters, evaluated_args, call_span.clone(), Some(fn_span))?;
+
+				// 2. Strict static check: every bound argument must match mandatory param.ty
+				for (bound, param) in bound_args.iter().zip(parameters.iter()) {
+					self.assert_value_type(&bound.value, &param.ty)?;
+				}
+
+				// 3. Spawn child scope rooted at closure's captured environment
+				let mut child_env = captured_env.enter_scope();
+				for bound in bound_args {
+					child_env.bind(bound.param_name, bound.value);
+				}
+
+				// 4. Evaluate closure body in the isolated child frame
+				let return_val = child_env.eval_expr(&body)?;
+
+				// 5. Strict static check: return value must match mandatory return_type
+				let actual_spanned = Spanned::new(return_val.clone(), body.span.clone());
+				self.assert_value_type(&actual_spanned, &return_type)?;
+
+				Ok(return_val)
+			},
+
+			Value::Builtin(builtin) => {
+				(builtin.implementation)(self, &evaluated_args, call_span)
+			},
+
+			other => Err(TypeError::NotCallable {
+				actual_type: Spanned::new(other.type_of(), callee_value.span),
+				call_span,
+			}),
+		}
 	}
 }

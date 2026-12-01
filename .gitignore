@@ -2,3 +2,4 @@
 Cargo.lock
 *.glb
 *.png
+*.ulam[0-9]

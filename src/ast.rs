@@ -3,12 +3,26 @@ use std::fmt;
 pub(crate) use span::{Span, Spanned};
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Type<'t> {
+pub struct Type<'t> {
+    pub kind: TypeKind<'t>,
+    /// Preserves the user-facing alias or source name for Ariadne diagnostics
+    pub alias: Option<&'t str>,
+}
+
+impl<'t> Type<'t> {
+	pub const fn anonymous(kind: TypeKind<'t>) -> Self {
+        Self { kind, alias: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeKind<'t> {
+	Unresolved,
 	List(Box<Spanned<Type<'t>>>),
 	Record(Vec<(&'t str, Spanned<Type<'t>>)>),
 	Function {
-		parameter_types: Vec<Type<'t>>,
-		return_type: Box<Type<'t>>,
+		parameter_types: Vec<Spanned<Type<'t>>>,
+		return_type: Box<Spanned<Type<'t>>>,
 	},
 	Bool,
 	Integer,
@@ -16,30 +30,39 @@ pub enum Type<'t> {
 	Spline,
 	Surface,
 	//Volume,
-	/// Unresolved or resolved alias identifier: e.g. `Vec3`
-    Named(&'t str),
 }
 
 impl<'t> fmt::Display for Type<'t> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // If an alias name exists (e.g. "Vertex", "Point"), prefer it for primary display
+        if let Some(alias) = self.alias {
+            return write!(f, "{alias}");
+        }
+
+        write!(f, "{}", self.kind)
+    }
+}
+
+impl<'t> fmt::Display for TypeKind<'t> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		use Type::*;
+		use TypeKind::*;
 		match self {
+			Unresolved => { unreachable!(); /*write!(f, "<unresolved>")*/ },
 			Integer => write!(f, "int"),
 			Float => write!(f, "float"),
 			Bool => write!(f, "bool"),
 			Function { .. } => write!(f, "fn"),
-			List(Spanned{node, .. }) => write!(f, "[{}]", node),
+			List(Spanned{inner, .. }) => write!(f, "[{}]", inner),
 			Record(fields) => {
 				write!(f, "{{ ")?;
 				for (i, (name, ty)) in fields.iter().enumerate() {
 					if i > 0 {
 						write!(f, ", ")?;
 					}
-					write!(f, "{}: {}", name, ty.node)?;
+					write!(f, "{}: {}", name, ty.inner)?;
 				}
 				write!(f, " }}")
 			},
-			Named(name) => write!(f, "{name}"),
 			Spline => write!(f, "spline"),
 			Surface => write!(f, "surface"),
 		}
@@ -74,7 +97,7 @@ pub enum BinaryOp {
 
 impl BinaryOp {
 	/// Returns the canonical source token representation of the operator.
-	pub const fn as_str(self) -> &'static str {
+	#[allow(dead_code)] pub const fn as_str(self) -> &'static str {
 		match self {
 			Self::Add => "+",
 			Self::Sub => "-",
@@ -102,7 +125,7 @@ pub enum UnaryOp {
 }
 
 impl UnaryOp {
-	pub const fn as_str(&self) -> &'static str {
+	#[allow(dead_code)] pub const fn as_str(&self) -> &'static str {
 		match self {
 			Self::Neg => "-",
 			Self::Not => "!",
@@ -130,7 +153,7 @@ pub enum Expr<'t> {
 	},
 	Closure {
 		parameters: Vec<Parameter<'t>>,
-		return_type: Option<Spanned<Type<'t>>>,
+		return_type: /*Option<*/Spanned<Type<'t>>/*>*/,
 		body: Box<Spanned<Expr<'t>>>,
 	},
 	Unary {
@@ -154,13 +177,13 @@ pub enum Expr<'t> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallArg<'t> {
-	pub name: Option<&'t str>,
-	pub value: Spanned<Expr<'t>>,
+	pub name: Option<Spanned<&'t str>>,
+	pub expr: Spanned<Expr<'t>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement<'t> {
-	Binding { name: &'t str, value: Spanned<Expr<'t>> },
+	Binding { name: &'t str, expr: Spanned<Expr<'t>> },
 	Expr(Spanned<Expr<'t>>),
 }
 
@@ -172,7 +195,7 @@ pub struct Block<'t> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parameter<'t> {
-	pub name: &'t str,
+	pub name: Spanned<&'t str>,
 	pub ty: Spanned<Type<'t>>,
 	pub default: Option<Spanned<Expr<'t>>>,
 }
@@ -186,12 +209,12 @@ pub enum Item<'t> {
 	Binding {
 		name: Spanned<&'t str>,
 		ty: Option<Spanned<Type<'t>>>,
-		value: Spanned<Expr<'t>>,
+		expr: Spanned<Expr<'t>>,
 	},
 	FunctionDef {
 		name: Spanned<&'t str>,
 		parameters: Vec<Parameter<'t>>,
-		return_type: Option<Spanned<Type<'t>>>,
+		return_type: Spanned<Type<'t>>,
 		body: Spanned<Expr<'t>>,
 	},
 }

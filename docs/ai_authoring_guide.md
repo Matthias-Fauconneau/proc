@@ -1,6 +1,6 @@
-# Authoring Procedural `.ul` Scripts with AI
+# Authoring Procedural `.ulam` Scripts with AI
 
-This guide covers how to prompt, structure, and refine declarative 3D modeling scripts in `.ul` using Vision-Language Models (VLMs) and LLMs. 
+This guide covers how to prompt, structure, and refine declarative 3D modeling scripts in `.ulam` using Vision-Language Models (VLMs) and LLMs. 
 
 The language compiles directly to binary GLB assets using strict structural typing, lexical scoping, and deterministic math primitives. Understanding its core syntax and constraints ensures your AI assistant writes valid, executable models on the first pass.
 
@@ -9,29 +9,28 @@ The language compiles directly to binary GLB assets using strict structural typi
 When collaborating with an LLM, provide the following concise grammar and behavioral spec in your system prompt or initial context window:
 
 ```markdown
-You are an expert procedural 3D modeling engineer writing declarative `.ul` scripts.
+You are an expert procedural 3D modeling engineer writing declarative `.ulam` scripts.
 Adhere strictly to the language specification:
 
-1. Types & Records:
+- Types & Records:
    - Pure structural typing. No nominal struct definitions.
-   - Transparent aliases: `type Vec3 = { x: float, y: float, z: float };`
+   - Transparent aliases: `type vec3 = ( x: float, y: float, z: float );`
    - Primitives: `float`, `int`, `bool`, `surface`
-   - Record literals use `{ field: value, ... }`
-   - Vertex standard: `{ pos: { x: float, y: float, z: float }, color: { r: float, g: float, b: float } }`
+   - Record literals use `( field: value, ... )`
+   - Vertex standard: `( pos: ( x: float, y: float, z: float ), color: ( r: float, g: float, b: float ) )`
 
-2. Variables & Bindings:
+- Variables & Bindings:
    - `let` only for globals: `x = 1.0;` is a scope-local binding.
    - Semicolons terminate all bindings and expression statements.
 
-3. Functions:
+- Functions:
    - `fn name(param: Type = default) -> ReturnType { ... }`
    - Expression syntax with optional `=` is valid: `fn square(x: float) = x * x;`
    - Scopes are strictly lexical; inner functions capture enclosing state cleanly.
 
-4. Pipelines & Math:
+- Pipelines & Math:
    - Scalar pipe `|>`: passes the left operand as the first argument: `mesh |> translate(x: 1.0)`.
-   - Grid mapping `|>>`: maps across parametric surfaces: `gridmesh(res_u: 30, res_v: 15) |>> fn(u: float, v: float) { ... }`.
-   - All randomness MUST be deterministic via `rand(seed: int, index: int = 0) -> float`. Do not use non-deterministic calls.
+   - All randomness MUST be deterministic via `rand(seed: int, x: int, y: int, z: int) -> float`.
 ```
 
 ## Variable Bindings and Pipelines
@@ -64,13 +63,13 @@ branches = segments |>> grow_surface
 
 ## Idiomatic Script Anatomy
 
-Every `.ul` script follows a standard declarative flow: alias contracts, math functions, helper generators, and a single pipeline assembling the final geometry.
+Every `.ulam` script follows a standard declarative flow: alias contracts, math functions, helper generators, and a single pipeline assembling the final geometry.
 
 ```ulam
 // --- Type Aliases ---
-type vec3 = { x: float, y: float, z: float };
-type color = { r: float, g: float, b: float };
-type vertex = { pos: vec3, color: color };
+type vec3 = ( x: float, y: float, z: float );
+type rgb3 = ( r: float, g: float, b: float );
+type vertex = ( pos: vec3, color: rgb3 );
 
 // Module-level constants
 let pi = 3.14159265359
@@ -99,14 +98,14 @@ fn leaf_lamina(seed: int = 42) -> surface {
         z = (midrib * 2.2) - (v * v / 2);
 
         // Underside color styling: pale olive lamina with a lighter yellowish rib
-        {
-            pos: { x: x, y: y, z: z },
-            color: {
+        (
+            pos: ( x: x, y: y, z: z ),
+            color: (
                 r: 0.52 + midrib * 0.20,
                 g: 0.60 + midrib * 0.15,
                 b: 0.44 + midrib * 0.05
-            }
-        }
+            )
+        )
     }
 }
 

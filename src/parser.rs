@@ -34,7 +34,10 @@ impl<'a> EmitParseError for Rich<'a, char, SimpleSpan<usize>> {
 }
 
 pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>> {
-	let comment = just("--").or(just("//")).then(any().and_is(text::newline().not()).repeated()).ignored();
+	let comment = just("--")
+		.or(just("//"))
+		.then(any().and_is(text::newline().not()).repeated())
+		.ignored();
 
 	let ws = choice((text::whitespace().at_least(1).ignored(), comment)).repeated().ignored();
 
@@ -42,8 +45,8 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 
 	macro_rules! span {
 		() => {
-			|node, extra| Spanned {
-				node,
+			|inner, extra| Spanned {
+				inner,
 				span: extra.span(),
 			}
 		};
@@ -51,12 +54,28 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 
 	let ty = recursive(
 		|ty: Recursive<chumsky::recursive::Direct<'t, '_, &'t str, Type, Err<Rich<'t, char>>>>| {
+			let fn_type = just("fn")
+				.padded()
+				.ignore_then(
+					ty.clone().map_with(span!())
+						.separated_by(just(',').padded())
+						.allow_trailing()
+						.collect::<Vec<_>>()
+						.delimited_by(just('(').padded(), just(')').padded()),
+				)
+				.then_ignore(just("->").padded())
+				.then(ty.clone().map_with(span!()))
+				.map(|(parameter_types, return_type)| Type::anonymous(TypeKind::Function {
+					parameter_types,
+					return_type: Box::new(return_type),
+				}));
+
 			let list_ty = ty
 				.clone()
 				.padded_by(ws)
 				.delimited_by(just('['), just(']'))
 				.map_with(span!())
-				.map(|t| Type::List(Box::new(t)));
+				.map(|t| Type::anonymous(TypeKind::List(Box::new(t))));
 
 			let field = id
 				.clone()
@@ -69,21 +88,21 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				.allow_trailing()
 				.collect::<Vec<_>>()
 				.padded_by(ws)
-				.delimited_by(just('{'), just('}'))
-				.map(Type::Record);
+				.delimited_by(just('('), just(')'))
+				.map(|fields| Type::anonymous(TypeKind::Record(fields)));
 
 			let primitive_ty = choice((
-				text::keyword("bool").to(Type::Bool),
-				text::keyword("int").to(Type::Integer),
-				text::keyword("float").to(Type::Float),
-				text::keyword("spline").to(Type::Spline),
-				text::keyword("surface").to(Type::Surface),
+				text::keyword("bool").to(TypeKind::Bool),
+				text::keyword("int").to(TypeKind::Integer),
+				text::keyword("float").to(TypeKind::Float),
+				text::keyword("spline").to(TypeKind::Spline),
+				text::keyword("surface").to(TypeKind::Surface),
 				//text::keyword("volume").to(Type::Volume),
-			));
+			)).map(Type::anonymous);
 
 			let fn_ty = text::keyword("fn")
 				.ignore_then(
-					ty.clone()
+					ty.clone().map_with(span!())
 						.separated_by(just(','))
 						.allow_trailing()
 						.collect::<Vec<_>>()
@@ -91,15 +110,15 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 						.padded_by(ws.clone()),
 				)
 				.then_ignore(just("->").padded_by(ws.clone()))
-				.then(ty.clone().map(Box::new))
-				.map(|(parameter_types, return_type)| Type::Function {
+				.then(ty.clone().map_with(span!()).map(Box::new))
+				.map(|(parameter_types, return_type)| Type::anonymous(TypeKind::Function {
 					parameter_types,
 					return_type,
-				});
+				}));
 
-			let named = id.map(|id| Type::Named(id));
+			let named = id.map(|id| Type{kind:TypeKind::Unresolved, alias:Some(id)});
 
-			choice((list_ty, record_ty, primitive_ty, fn_ty, named))
+			choice((fn_type, list_ty, record_ty, primitive_ty, fn_ty, named))
 		},
 	);
 
@@ -109,7 +128,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.then_ignore(just('='))
 			.then(expr.clone().padded_by(ws))
 			.then_ignore(just(';'))
-			.map(|(name, value)| Statement::Binding { name, value });
+			.map(|(name, expr)| Statement::Binding { name, expr });
 
 		let expr_stmt = expr.clone().padded_by(ws).then_ignore(just(';')).map(Statement::Expr);
 
@@ -154,18 +173,18 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.allow_trailing()
 			.collect::<Vec<_>>()
 			.padded_by(ws)
-			.delimited_by(just('{'), just('}'))
+			.delimited_by(just('('), just(')'))
 			.map(Expr::Record);
 
 		// 1. Explicitly named argument: `foo: <expr>`
-		let named_arg = id
+		let named_arg = id.map_with(span!())
 			.padded_by(ws.clone())
 			.then_ignore(just(':').padded_by(ws.clone()))
 			.then(expr.clone().padded_by(ws.clone()))
-			.map(|(name, value)| CallArg { name: Some(name), value });
+			.map(|(name, value)| CallArg { name: Some(name), expr: value });
 
 		// 2. Positional argument: `<expr>`
-		let positional_arg = expr.clone().padded_by(ws.clone()).map(|value| CallArg { name: None, value });
+		let positional_arg = expr.clone().padded_by(ws.clone()).map(|value| CallArg { name: None, expr: value });
 
 		// Put `named_arg` first so `ident :` is matched before falling back to `expr`
 		let single_arg = choice((named_arg, positional_arg));
@@ -186,10 +205,10 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				.then(choice((
 					block.clone().padded_by(ws),
 					if_parser.map_with(|elif_expr, e| Spanned {
-						node: Block {
+						inner: Block {
 							statements: Vec::new(),
 							tail_expression: Box::new(Spanned {
-								node: elif_expr,
+								inner: elif_expr,
 								span: e.span(),
 							}),
 						},
@@ -203,7 +222,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				})
 		});
 
-		let parameter = id
+		let parameter = id.map_with(span!())
 			.padded_by(ws.clone())
 			.then_ignore(just(':').padded_by(ws.clone()))
 			.then(ty.clone().map_with(span!()).padded_by(ws.clone()))
@@ -229,7 +248,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 					.padded_by(ws.clone())
 					.ignore_then(ty.clone().map_with(span!()))
 					.padded_by(ws.clone())
-					.or_not(),
+				//.or_not(),
 			)
 			.then(expr.clone().padded_by(ws.clone()))
 			.map(|((parameters, return_type), body)| Expr::Closure {
@@ -243,7 +262,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.padded_by(ws.clone())
 			.delimited_by(just('('), just(')'))
-			.map(|Spanned { node, .. }| node);
+			.map(|Spanned { inner, .. }| inner);
 
 		#[derive(Debug, Clone)]
 		enum PostfixOp<'t> {
@@ -260,7 +279,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			if_expr,
 			var,
 			parenthesized,
-			block.map(|Spanned { node, .. }| Expr::Block(node)),
+			block.map(|Spanned { inner, .. }| Expr::Block(inner)),
 		))
 		.map_with(span!())
 		.boxed();
@@ -278,25 +297,25 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		// Fold chained calls and field accesses left-to-right: e.g. frame.origin.x or get_pt().x
 		let primary = atom.foldl(
 			postfix_op.map_with(span!()).repeated(),
-			|base: Spanned<_>, Spanned { node: op, span: rhs }| {
+			|base: Spanned<_>, Spanned { inner: op, span: rhs }| {
 				let span = base.span.union(rhs); // adjust span combination as needed
 				match op {
 					PostfixOp::Call(args) => Spanned {
-						node: Expr::Call {
+						inner: Expr::Call {
 							callee: Box::new(base),
 							args,
 						},
 						span,
 					},
 					PostfixOp::Field(field) => Spanned {
-						node: Expr::FieldAccess {
+						inner: Expr::FieldAccess {
 							base: Box::new(base),
 							field,
 						},
 						span,
 					},
 					PostfixOp::Index(index) => Spanned {
-						node: Expr::Index {
+						inner: Expr::Index {
 							base: Box::new(base),
 							index: Box::new(index),
 						},
@@ -318,9 +337,9 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.collect::<Vec<_>>()
 			.then(primary)
 			.map(|(ops, expr)| {
-				ops.into_iter().rfold(expr, |operand, Spanned { node: op, span: op_span }| Spanned {
+				ops.into_iter().rfold(expr, |operand, Spanned { inner: op, span: op_span }| Spanned {
 					span: op_span.union(operand.span),
-					node: Expr::Unary {
+					inner: Expr::Unary {
 						op,
 						operand: Box::new(operand),
 					},
@@ -341,7 +360,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.foldl(mult_op.padded_by(ws.clone()).then(unary).repeated(), |lhs, (op, rhs)| Spanned {
 				span: lhs.span.union(rhs.span),
-				node: Expr::Binary {
+				inner: Expr::Binary {
 					op,
 					lhs: Box::new(lhs),
 					rhs: Box::new(rhs),
@@ -362,7 +381,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.foldl(add_op.padded_by(ws.clone()).then(product).repeated(), |lhs, (op, rhs)| Spanned {
 				span: lhs.span.union(rhs.span),
-				node: Expr::Binary {
+				inner: Expr::Binary {
 					op,
 					lhs: Box::new(lhs),
 					rhs: Box::new(rhs),
@@ -384,7 +403,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.foldl(rel_op.padded_by(ws.clone()).then(sum).repeated(), |lhs, (op, rhs)| Spanned {
 				span: lhs.span.union(rhs.span),
-				node: Expr::Binary {
+				inner: Expr::Binary {
 					op,
 					lhs: Box::new(lhs),
 					rhs: Box::new(rhs),
@@ -401,7 +420,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.foldl(eq_op.padded_by(ws.clone()).then(relational).repeated(), |lhs, (op, rhs)| Spanned {
 				span: lhs.span.union(rhs.span),
-				node: Expr::Binary {
+				inner: Expr::Binary {
 					op,
 					lhs: Box::new(lhs),
 					rhs: Box::new(rhs),
@@ -418,7 +437,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				just("&&").to(BinaryOp::And).padded_by(ws.clone()).then(equality).repeated(),
 				|lhs, (op, rhs)| Spanned {
 					span: lhs.span.union(rhs.span),
-					node: Expr::Binary {
+					inner: Expr::Binary {
 						op,
 						lhs: Box::new(lhs),
 						rhs: Box::new(rhs),
@@ -436,7 +455,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 				just("||").to(BinaryOp::Or).padded_by(ws.clone()).then(logical_and).repeated(),
 				|lhs, (op, rhs)| Spanned {
 					span: lhs.span.union(rhs.span),
-					node: Expr::Binary {
+					inner: Expr::Binary {
 						op,
 						lhs: Box::new(lhs),
 						rhs: Box::new(rhs),
@@ -455,7 +474,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.clone()
 			.foldl(pipe_op.then(logical_or).repeated(), |lhs, (op, rhs)| Spanned {
 				span: lhs.span.union(rhs.span),
-				node: Expr::Binary {
+				inner: Expr::Binary {
 					op,
 					lhs: Box::new(lhs),
 					rhs: Box::new(rhs),
@@ -464,7 +483,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 			.boxed()
 	});
 
-	let parameter = id
+	let parameter = id.map_with(span!())
 		.padded_by(ws.clone())
 		.then_ignore(just(':'))
 		.then(ty.clone().map_with(span!()).padded_by(ws.clone()))
@@ -487,7 +506,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		.padded_by(ws)
 		.ignore_then(id.map_with(span!()))
 		.then(parameters)
-		.then(just("->").padded_by(ws).ignore_then(ty.clone().map_with(span!())).or_not())
+		.then(just("->").padded_by(ws).ignore_then(ty.clone().map_with(span!())))
 		.padded_by(ws);
 
 	let expr_body = just('=')
@@ -501,7 +520,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		.then_ignore(just('='))
 		.then(expr.clone().padded_by(ws))
 		.then_ignore(just(';'))
-		.map(|(name, value)| Statement::Binding { name, value });
+		.map(|(name, expr)| Statement::Binding { name, expr });
 
 	let expr_stmt = expr.clone().padded_by(ws).then_ignore(just(';')).map(Statement::Expr);
 
@@ -535,7 +554,7 @@ pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>
 		.then_ignore(just('=').padded_by(ws))
 		.then(expr)
 		.then_ignore(just(';').padded_by(ws).or_not())
-		.map(|((name, ty), value)| Item::Binding { name, ty, value });
+		.map(|((name, ty), expr)| Item::Binding { name, ty, expr });
 
 	let type_alias = text::keyword("type")
 		.padded_by(ws)

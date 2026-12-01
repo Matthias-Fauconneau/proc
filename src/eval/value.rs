@@ -1,9 +1,44 @@
 use super::{
 	Result,
 	ast::{*, span::Span},
-	EvaluatedArg, Rc, Environment, Spline, Surface, EvalError, TypeRegistry
+	nospan, EvaluatedArg, Rc, Environment, Spline, Surface, TypeError, FromValue,
 };
-use derive_more::Debug;
+
+#[derive(Clone)]
+pub struct BuiltinFn<'t> {
+	pub name: &'t str,
+	/// Formal parameter declarations with mandatory `ty: Spanned<Type<'t>>`
+	/// and optional default expressions for keyword/positional resolution.
+	pub parameters: Vec<Parameter<'t>>,
+	/// Expected return type for caller-side type enforcement.
+	pub return_type: Spanned<Type<'t>>,
+	/// Native Rust execution pointer.
+	pub implementation: Rc<dyn Fn(&mut Environment<'t>, &[EvaluatedArg<'t>], Span) -> Result<'t> + 't>,
+}
+
+impl<'t> std::fmt::Debug for BuiltinFn<'t> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("BuiltinFn")
+			.field("name", &self.name)
+			.field("params", &self.parameters)
+			.field("return_type", &self.return_type)
+			.finish()
+	}
+}
+
+impl<'t> BuiltinFn<'t> {
+	#[allow(unused)] pub fn signature(&self) -> Type<'t> {
+		let param_types = self.parameters.iter().map(|p| p.ty.clone()).collect();
+		Type {
+			alias: None,
+			kind: TypeKind::Function {
+				parameter_types: param_types,
+				return_type: Box::new(self.return_type.clone()),
+			},
+		}
+	}
+}
+
 #[derive(Debug, Clone)]
 pub enum Value<'t> {
 	// --- Collections ---
@@ -14,16 +49,11 @@ pub enum Value<'t> {
 	Function {
 		name: Option<&'t str>,
 		parameters: Vec<Parameter<'t>>,
-		return_type: Option<Spanned<Type<'t>>>,
+		return_type: Spanned<Type<'t>>,
 		body: Rc<Spanned<Expr<'t>>>,
 		captured_env: Environment<'t>,
 	},
-	Builtin {
-		name: &'t str,
-		#[debug(skip)]
-		//#[partial_eq(skip)]
-		implementation: Rc<dyn Fn(&[EvaluatedArg<'t>], Span) -> Result<'t> +'t>,
-	},
+	Builtin(BuiltinFn<'t>),
 
 	// --- Scalar Primitives ---
 	Bool(bool),
@@ -51,61 +81,108 @@ impl<'t> Value<'t> {
 		}
 	}
 
-	/// Checks whether this runtime value satisfies the given static type contract.
-	pub fn matches_type(
-        &self,
-        expected: &Type<'t>,
-        registry: &TypeRegistry<'t>,
-        span: Span,
-    ) -> Result<'t, bool> {
-        let concrete_ty = registry.resolve(expected, span)?;
+	/// Checks whether this runtime value structurally conforms to `expected`.
+	///
+	/// - Primitive scalars match on variant tag.
+	/// - Records check width and recursively check field conformance.
+	/// - Lists check that all internal elements conform to the element schema.
+	/// - Functions/closures conform if their signatures match or if untyped closures are permitted.
+	/*#[allow(unused)] pub fn matches_type(&self, expected: &Type<'t>) -> bool {
+		match (&self, &expected.kind) {
+			// Scalar primitives
+			(Value::Float(_), TypeKind::Float) => true,
+			(Value::Integer(_), TypeKind::Integer) => true,
+			(Value::Bool(_), TypeKind::Bool) => true,
 
-        match (self, &concrete_ty) {
-            (Value::Integer(_), Type::Integer) => Ok(true),
-            (Value::Float(_), Type::Float) => Ok(true),
-            (Value::Bool(_), Type::Bool) => Ok(true),
-            (Value::Spline(_), Type::Spline) => Ok(true),
-            (Value::Surface(_), Type::Surface) => Ok(true),
-            
-            (Value::Record(val_fields), Type::Record(expected_fields)) => {
-                if val_fields.len() != expected_fields.len() {
-                    return Ok(false);
-                }
+			// CAD Kernel primitives
+			(Value::Spline(_), TypeKind::Spline) => true,
+			(Value::Surface(_), TypeKind::Surface) => true,
 
-                // Both are sorted by key: pairwise comparison
-                for ((v_key, v_val), (e_key, e_ty)) in val_fields.iter().zip(expected_fields.iter()) {
-                    if v_key != e_key {
-                        return Ok(false);
-                    }
-                    if !v_val.matches_type(&e_ty.node, registry, e_ty.span)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
+			// Homogeneous collections
+			(Value::List(items), TypeKind::List(elem_ty)) => items.iter().all(|item| item.matches_type(&elem_ty.inner)),
 
-            (Value::List(items), Type::List(elem_ty)) => {
-                for item in items {
-                    if !item.matches_type(&elem_ty.node, registry, elem_ty.span)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
+			// Structural Record Conformance
+			(Value::Record(val_fields), TypeKind::Record(type_fields)) => {
+				// Strict width check: record must not have missing or unexpected fields
+				if val_fields.len() != type_fields.len() {
+					return false;
+				}
 
-            _ => Ok(false),
-        }
-    }
-	
+				// Check that every declared field exists in value and conforms recursively
+				for (field_name, field_type) in type_fields {
+					match val_fields.iter().find(move |(k, _)| k == field_name).map(|(_, v)| v) {
+						Some(val) => {
+							if !val.matches_type(&field_type.inner) {
+								return false;
+							}
+						},
+						None => return false,
+					}
+				}
+
+				true
+			},
+
+			// Closures & Functions
+			(
+				Value::Function {
+					parameters: act_params,
+					return_type: act_ret,
+					..
+				},
+				TypeKind::Function {
+					parameter_types: exp_params,
+					return_type: exp_ret,
+				},
+			) => {
+				if act_params.len() != exp_params.len() {
+					return false;
+				}
+
+				// Contravariant parameters: expected <: actual
+				for (exp_p, act_p) in exp_params.iter().zip(act_params.iter()) {
+					if check_assignable(&act_p.ty, exp_p).is_err() {
+						return false;
+					}
+				}
+
+				// Covariant return: actual <: expected
+				check_assignable(exp_ret, act_ret).is_ok()
+			},
+
+			// Builtin function handles
+			(
+				Value::Builtin(b),
+				TypeKind::Function {
+					parameter_types: exp_params,
+					return_type: exp_ret,
+				},
+			) => {
+				if b.parameters.len() != exp_params.len() {
+					return false;
+				}
+
+				for (exp_p, act_p) in exp_params.iter().zip(b.parameters.iter()) {
+					if check_assignable(&act_p.ty, exp_p).is_err() {
+						return false;
+					}
+				}
+
+				check_assignable(exp_ret, &b.return_type).is_ok()
+			},
+
+			_ => false,
+		}
+	}*/
+
 	/// Silently promotes integers to floats, returning an f64.
 	pub fn as_float(&self, span: Span) -> Result<'t, f32> {
 		match self {
 			Self::Float(f) => Ok(*f),
 			Self::Integer(i) => Ok(*i as f32),
-			other => Err(EvalError::TypeMismatch {
-				expected: "float",
-				found: other.type_name(),
-				span,
+			other => Err(TypeError::Mismatch {
+				expected: nospan(f32::expected_type()),
+				actual: Spanned::new(other.type_of(), span),
 			}),
 		}
 	}
@@ -114,10 +191,9 @@ impl<'t> Value<'t> {
 		match self {
 			Value::Integer(i) => Ok(*i),
 			Value::Float(f) => Ok(*f as i64),
-			other => Err(EvalError::TypeMismatch {
-				expected: "int",
-				found: other.type_name(),
-				span,
+			other => Err(TypeError::Mismatch {
+				expected: nospan(i64::expected_type()),
+				actual: Spanned::new(other.type_of(), span),
 			}),
 		}
 	}
@@ -127,10 +203,9 @@ impl<'t> Value<'t> {
 	pub fn as_bool(&self, span: Span) -> Result<'t, bool> {
 		match self {
 			Value::Bool(b) => Ok(*b),
-			other => Err(EvalError::TypeMismatch {
-				expected: "bool",
-				found: other.type_name(),
-				span,
+			other => Err(TypeError::Mismatch {
+				expected: nospan(bool::expected_type()),
+				actual: Spanned::new(other.type_of(), span),
 			}),
 		}
 	}
@@ -161,12 +236,82 @@ impl<'t> Value<'t> {
 			},
 
 			// Callables: functions and builtins are not value-comparable unless same instance
-			(Value::Function { name: n1, body: b1, .. }, Value::Function { name: n2, body: b2, .. }) => n1 == n2 && std::rc::Rc::ptr_eq(b1, b2), /*std::rc::Rc::ptr_eq(b1, b2)*/
+			(Value::Function { name: n1, body: b1, .. }, Value::Function { name: n2, body: b2, .. }) => {
+				n1 == n2 && std::rc::Rc::ptr_eq(b1, b2)
+			}, /*std::rc::Rc::ptr_eq(b1, b2)*/
 
-			(Value::Builtin { name: n1, .. }, Value::Builtin { name: n2, .. }) => n1 == n2,
+			(Value::Builtin(BuiltinFn { name: n1, .. }), Value::Builtin(BuiltinFn { name: n2, .. })) => n1 == n2,
 
 			// Incompatible types are never equal
 			_ => false,
+		}
+	}
+}
+
+impl<'t> Value<'t> {
+	/// Reconstructs the structural `Type<'t>` corresponding to this runtime value.
+	///
+	/// Primitive types carry `alias: None`. Records recursively map their fields
+	/// into `Spanned<Type<'t>>` using dummy/inherited spans so structural checks
+	/// can traverse them uniformly.
+	pub fn type_of(&self) -> Type<'t> {
+		match self {
+			Value::Float(_) => Type {
+				alias: None,
+				kind: TypeKind::Float,
+			},
+			Value::Integer(_) => Type {
+				alias: None,
+				kind: TypeKind::Integer,
+			},
+			Value::Bool(_) => Type {
+				alias: None,
+				kind: TypeKind::Bool,
+			},
+			Value::List(items) => Type {
+				alias: None,
+				kind: TypeKind::List(Box::new(Spanned {
+					inner: items[0].type_of(),
+					span: Span::default(),
+				})),
+			},
+			Value::Record(fields) => {
+				let mut type_fields = vec![];
+				for (name, value) in fields {
+					type_fields.push((*name, Spanned {
+						inner: value.type_of(),
+						span: (0..0).into(),
+					}));
+				}
+				Type {
+					alias: None,
+					kind: TypeKind::Record(type_fields),
+				}
+			},
+			Value::Function {
+				parameters, return_type, ..
+			} => Type {
+				alias: None,
+				kind: TypeKind::Function {
+					parameter_types: parameters.iter().map(|p| p.ty.clone()).collect(),
+					return_type: Box::new(return_type.clone()),
+				},
+			},
+			Value::Builtin(builtin) => Type {
+				alias: Some(builtin.name),
+				kind: TypeKind::Function {
+					parameter_types: builtin.parameters.iter().map(|p| p.ty.clone()).collect(),
+					return_type: Box::new(builtin.return_type.clone()),
+				},
+			},
+			Value::Spline(_) => Type {
+				alias: Some("Spline"),
+				kind: TypeKind::Spline,
+			},
+			Value::Surface(_) => Type {
+				alias: Some("Surface"),
+				kind: TypeKind::Surface,
+			},
 		}
 	}
 }

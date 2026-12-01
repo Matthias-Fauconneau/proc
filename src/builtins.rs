@@ -1,0 +1,419 @@
+use std::rc::Rc;
+use crate::{
+	eval::{
+		Value, extract, Environment, EvaluatedArg, FromValue, Result,
+		args::get,
+		Span, TypeError,
+		builtins::{register_core_builtins, register as simple_register, register_with_named_args as register, Args},
+	},
+	ast::{
+		Type, TypeKind,
+		span::{Spanned, nospan},
+		Parameter,
+	},
+};
+use super::{frame::Frame, spline::Spline, surface::Surface};
+
+// fixme: glam?
+#[allow(non_camel_case_types)]
+pub struct vec3(pub [f32; 3]);
+impl<'t> FromValue<'t> for vec3 {
+	fn expected_type() -> Type<'t> {
+		Type {
+			kind: TypeKind::Record(vec![
+				("x", nospan(Type::anonymous(TypeKind::Float))),
+				("y", nospan(Type::anonymous(TypeKind::Float))),
+				("z", nospan(Type::anonymous(TypeKind::Float))),
+			]),
+			alias: Some("vec3"),
+		}
+	}
+	fn from_value(value: &Value<'t>, span: Span) -> Result<'t, vec3> {
+		match value {
+			Value::Record(vec) if ["x", "y", "z"].iter().all(|k| get(vec, k).is_some()) => {
+				Ok(vec3([extract(vec, "x", span)?, extract(vec, "y", span)?, extract(vec, "z", span)?]))
+			},
+			other => Err(TypeError::Mismatch {
+				expected: nospan(vec3::expected_type()),
+				actual: Spanned {
+					inner: other.type_of(),
+					span,
+				},
+			}),
+		}
+	}
+}
+
+#[allow(non_camel_case_types)]
+pub struct rgb3([f32; 3]);
+impl<'t> FromValue<'t> for rgb3 {
+	fn expected_type() -> Type<'t> {
+		Type {
+			kind: TypeKind::Record(vec![
+				("r", nospan(Type::anonymous(TypeKind::Float))),
+				("g", nospan(Type::anonymous(TypeKind::Float))),
+				("b", nospan(Type::anonymous(TypeKind::Float))),
+			]),
+			alias: Some("rgb3"),
+		}
+	}
+	fn from_value(value: &Value<'t>, span: Span) -> Result<'t, rgb3> {
+		match value {
+			Value::Record(vec) if ["r", "g", "b"].iter().all(|k| get(vec, k).is_some()) => {
+				Ok(rgb3([extract(vec, "r", span)?, extract(vec, "g", span)?, extract(vec, "b", span)?]))
+			},
+			other => Err(TypeError::Mismatch {
+				expected: Spanned {
+					inner: Type {
+						kind: TypeKind::Record(vec![
+							("r", Spanned {
+								inner: Type::anonymous(TypeKind::Float),
+								span: Span::default(),
+							}),
+							("g", Spanned {
+								inner: Type::anonymous(TypeKind::Float),
+								span: Span::default(),
+							}),
+							("b", Spanned {
+								inner: Type::anonymous(TypeKind::Float),
+								span: Span::default(),
+							}),
+						]),
+						alias: Some("rgb3"),
+					},
+					span: Span::<usize>::default(),
+				},
+				actual: Spanned {
+					inner: other.type_of(),
+					span,
+				},
+			}),
+		}
+	}
+}
+
+pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
+	register_core_builtins(env);
+
+	// --- Spatial Hash ---
+	simple_register(
+		env,
+		"rand",
+		vec![
+			Parameter {
+				name: nospan("seed"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("x"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("y"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("z"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+		],
+		f32::expected_type(),
+		move |_, [seed, x, y, z]: [&EvaluatedArg<'t>; 4]| {
+			#[inline]
+			fn hash_coords(seed: u64, x: i64, y: i64, z: i64) -> f64 {
+				// 64-bit primes for coordinate mixing
+				const P1: u64 = 0x9e3779b97f4a7c15;
+				const P2: u64 = 0xbf58476d1ce4e5b9;
+				const P3: u64 = 0x94d049bb133111eb;
+				const P4: u64 = 0xbf58476d1ce4e5b9;
+
+				let mut h = seed.wrapping_mul(P1);
+				h ^= (x as u64).wrapping_mul(P2);
+				h = (h ^ (h >> 30)).wrapping_mul(P3);
+				h ^= (y as u64).wrapping_mul(P4);
+				h = (h ^ (h >> 27)).wrapping_mul(P1);
+				h ^= (z as u64).wrapping_mul(P2);
+				h = (h ^ (h >> 31)).wrapping_mul(P3);
+				h ^= h >> 33;
+
+				(h >> 11) as f64 / ((1u64 << 53) as f64) // [0.0, 1.0)
+			}
+			Ok(Value::Float(
+				hash_coords(seed.as_uint()?, x.as_int()?, y.as_int()?, z.as_int()?) as f32
+			))
+		},
+	);
+
+	// --- Surface operations ---
+	register(
+		env,
+		"place",
+		vec![
+			Parameter {
+				name: nospan("model"),
+				ty: nospan(Rc::<Surface>::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("on"),
+				ty: nospan(Frame::expected_type()),
+				default: None,
+			},
+		],
+		Rc::<Surface>::expected_type(),
+		|_, args: &mut Args| {
+			Ok(Value::Surface(Rc::new(
+				args.get::<Rc<Surface>>("model")?.transformed(&args.get::<Frame>("on")?.to_mat4()),
+			)))
+		},
+	);
+
+	register(
+		env,
+		"spline",
+		vec![Parameter {
+			name: nospan("points"),
+			ty: nospan(Vec::<vec3>::expected_type()),
+			default: None,
+		}],
+		Rc::<Spline>::expected_type(),
+		|_, args: &mut Args| {
+			Ok(Value::Spline(Rc::new(Spline(
+				args.get::<Vec<_>>("points")?.into_iter().map(|vec3(p)| p).collect(),
+			))))
+		},
+	);
+
+	register(
+		env,
+		"eval_frame",
+		vec![
+			Parameter {
+				name: nospan("spline"),
+				ty: nospan(Rc::<Spline>::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("t"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+		],
+		Frame::expected_type(),
+		|_, args: &mut Args| {
+			let f = args.get::<Rc<Spline>>("spline")?.eval_frame(args.get("t")?);
+			let to_vec3 = |p: [f32; 3]| {
+				Value::Record(vec![
+					("x", Value::Float(p[0])),
+					("y", Value::Float(p[1])),
+					("z", Value::Float(p[2])),
+				])
+			};
+			Ok(Value::Record(vec![
+				("position", to_vec3(f.position)),
+				("tangent", to_vec3(f.tangent)),
+				("normal", to_vec3(f.normal)),
+				("binormal", to_vec3(f.binormal)),
+				("scale", to_vec3(f.scale)),
+			]))
+		},
+	);
+
+	register(
+		env,
+		"combine",
+		vec![Parameter {
+			name: nospan("surfaces"),
+			ty: nospan(Vec::<Rc<Surface>>::expected_type()),
+			default: None,
+		}],
+		Rc::<Surface>::expected_type(),
+		|_, args: &mut Args| {
+			let combined = Surface::combine(args.get::<Vec<Rc<Surface>>>("surfaces")?.iter().map(|v| v.as_ref()));
+			println!(
+				"Combined sub-meshes into {} vertices, {} triangles",
+				combined.positions.len(),
+				combined.indices.len()
+			);
+			Ok(Value::Surface(Rc::new(combined)))
+		},
+	);
+
+	register(
+		env,
+		"gridmesh",
+		vec![
+			Parameter {
+				name: nospan("res_u"),
+				ty: nospan(usize::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("res_v"),
+				ty: nospan(usize::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("eval_point"),
+				ty: nospan(Type {
+					kind: TypeKind::Function {
+						parameter_types: vec![nospan(f32::expected_type()), nospan(f32::expected_type())],
+						return_type: Box::new(nospan(f32::expected_type())),
+					},
+					alias: None,
+				}),
+				default: None,
+			},
+		],
+		Rc::<Surface>::expected_type(),
+		|env, args: &mut Args| {
+			let res_u = args.get_or("res_u", 4)?;
+			let res_v = args.get_or("res_v", 4)?;
+			let eval_point = args.get::<Value>("eval_point")?;
+			let mut positions = Vec::new();
+			let mut colors = Vec::new();
+			let mut grid_idx = vec![vec![0u32; res_v + 1]; res_u + 1];
+
+			let eps_sq = 1e-8;
+
+			for i in 0..=res_u {
+				let u = i as f32 / res_u as f32;
+				let mut row_anchor: Option<(u32, [f32; 3])> = None;
+
+				for j in 0..=res_v {
+					let v = j as f32 / res_v as f32;
+					let span = args.call_span;
+					let p = env.invoke_callable(
+						Spanned::new(eval_point.clone(), span),
+						&[
+							EvaluatedArg {
+								name: Some(Spanned::new("u", span)),
+								value: Spanned::new(Value::Float(u), span),
+								span,
+							},
+							EvaluatedArg {
+								name: Some(Spanned::new("v", span)),
+								value: Spanned::new(Value::Float(v), span),
+								span,
+							},
+						],
+						span,
+					)?;
+
+					let Value::Record(ref p) = p else {
+						return Err(TypeError::Mismatch {
+							expected: Spanned::new(
+								Type {
+									kind: TypeKind::Record(vec![
+										("position", Spanned::new(vec3::expected_type(), Span::default())),
+										("color", Spanned::new(rgb3::expected_type(), Span::default())),
+									]),
+									alias: Some("vertex"),
+								},
+								Span::default(),
+							),
+							actual: Spanned::new(p.type_of(), Span::default()),
+						});
+					};
+
+					let vec3(position): vec3 = extract(p, "position", span)?;
+
+					// Detect collapsed edges (e.g. apex tip at u=1.0 or base at u=0.0)
+					let mut deduplicated_id = None;
+					if let Some((anchor_id, anchor_pt)) = row_anchor {
+						let dx = position[0] - anchor_pt[0];
+						let dy = position[1] - anchor_pt[1];
+						let dz = position[2] - anchor_pt[2];
+						if (dx * dx + dy * dy + dz * dz) < eps_sq {
+							deduplicated_id = Some(anchor_id);
+						}
+					}
+
+					let v_id = match deduplicated_id {
+						Some(id) => id,
+						None => {
+							let new_id = positions.len() as u32;
+							positions.push(position);
+							colors.push(extract::<rgb3>(p, "color", span)?.0);
+							if row_anchor.is_none() {
+								row_anchor = Some((new_id, position));
+							}
+							new_id
+						},
+					};
+
+					grid_idx[i][j] = v_id;
+				}
+			}
+
+			// 2. Triangulate cells using shortest-diagonal Delaunay split and fan collapse
+			let mut indices: Vec<[u32; 3]> = Vec::new();
+
+			for i in 0..res_u {
+				for j in 0..res_v {
+					let v00 = grid_idx[i][j];
+					let v10 = grid_idx[i + 1][j];
+					let v11 = grid_idx[i + 1][j + 1];
+					let v01 = grid_idx[i][j + 1];
+
+					// Case A: Tip collapsed (top edge is a single point)
+					if v10 == v11 {
+						if v00 != v10 && v01 != v10 && v00 != v01 {
+							indices.push([v00, v10, v01]);
+						}
+						continue;
+					}
+
+					// Case B: Base collapsed (bottom edge is a single point)
+					if v00 == v01 {
+						if v00 != v10 && v00 != v11 && v10 != v11 {
+							indices.push([v00, v10, v11]);
+						}
+						continue;
+					}
+
+					// Case C: Standard quad cell -> choose diagonal minimizing 3D chord length
+					let p00 = positions[v00 as usize];
+					let p10 = positions[v10 as usize];
+					let p11 = positions[v11 as usize];
+					let p01 = positions[v01 as usize];
+
+					let dist_diag1_sq = {
+						let dx = p00[0] - p11[0];
+						let dy = p00[1] - p11[1];
+						let dz = p00[2] - p11[2];
+						dx * dx + dy * dy + dz * dz
+					};
+
+					let dist_diag2_sq = {
+						let dx = p10[0] - p01[0];
+						let dy = p10[1] - p01[1];
+						let dz = p10[2] - p01[2];
+						dx * dx + dy * dy + dz * dz
+					};
+
+					if dist_diag1_sq <= dist_diag2_sq {
+						// Split (v00 -> v11): creates triangles (v00, v10, v11) and (v00, v11, v01)
+						indices.push([v00, v10, v11]);
+						indices.push([v00, v11, v01]);
+					} else {
+						// Split (v10 -> v01): creates triangles (v00, v10, v01) and (v10, v11, v01)
+						indices.push([v00, v10, v01]);
+						indices.push([v10, v11, v01]);
+					}
+				}
+			}
+
+			println!("GridMesh generated: {} vertices, {} triangles", positions.len(), indices.len());
+			Ok(Value::Surface(Rc::new(Surface {
+				positions,
+				colors,
+				indices,
+			})))
+		},
+	);
+}
