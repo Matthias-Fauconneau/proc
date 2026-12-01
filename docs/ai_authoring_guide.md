@@ -1,130 +1,328 @@
 # Authoring Procedural `.ulam` Scripts with AI
 
-This guide covers how to prompt, structure, and refine declarative 3D modeling scripts in `.ulam` using Vision-Language Models (VLMs) and LLMs. 
+This guide is the authoritative reference for authoring declarative 3D modeling scripts in `.ulam` — both for humans and for LLMs / Vision-Language Models (VLMs) aiming for valid, executable models on the first pass.
 
-The language compiles directly to binary GLB assets using strict structural typing, lexical scoping, and deterministic math primitives. Understanding its core syntax and constraints ensures your AI assistant writes valid, executable models on the first pass.
+`.ulam` compiles directly to binary glTF 2.0 (`.glb`) assets using pure structural typing, strict lexical scoping, and deterministic procedural math.
 
-## System Prompt & DSL Specification
+---
 
-When collaborating with an LLM, provide the following concise grammar and behavioral spec in your system prompt or initial context window:
+## Quick System Prompt Reference
+
+When collaborating with an LLM, include this concise specification in the prompt:
 
 ```markdown
 You are an expert procedural 3D modeling engineer writing declarative `.ulam` scripts.
-Adhere strictly to the language specification:
+Follow the exact language specification:
 
-- Types & Records:
-   - Pure structural typing. No nominal struct definitions.
-   - Transparent aliases: `type vec3 = ( x: float, y: float, z: float );`
-   - Primitives: `float`, `int`, `bool`, `Surface`
-   - Record literals use `( field: value, ... )`
-   - Vertex standard: `( pos: ( x: float, y: float, z: float ), color: ( r: float, g: float, b: float ) )`
+- Structural types & aliases:
+  - Primitives: `bool`, `int`, `float`, `Spline`, `Surface`
+  - Lists: `[T]`
+  - Records: `( field: Type, ... )`
+  - Functions: `fn(T1, T2) -> Ret`
+  - Transparent aliases: `type Vec3 = (x: float, y: float, z: float);`
+  - Standard vertex for `gridmesh`: `(position: (x: float, y: float, z: float), color: (r: float, g: float, b: float))`
 
-- Variables & Bindings:
-   - `let` only for globals: `x = 1.0;` is a scope-local binding.
-   - Semicolons terminate all bindings and expression statements.
+- Top-level items:
+  - `type Name = Type;`
+  - `let name = expr;` (`let` is ONLY used at top level)
+  - `fn name(a: Type, b: Type = default) -> ReturnType { ... }`
+  - `fn name(a: Type) -> ReturnType = expr;`
 
-- Functions:
-   - `fn name(param: Type = default) -> ReturnType { ... }`
-   - Expression syntax with optional `=` is valid: `fn square(x: float) = x * x;`
-   - Scopes are strictly lexical; inner functions capture enclosing state cleanly.
+- Blocks & local bindings:
+  - Inside `{ ... }`, local bindings omit `let` and MUST end with `;`: `x = 1.0;`
+  - Bindings are immutable; rebinding shadows the previous binding in scope: `x = x * 2.0;`
+  - Every `{ ... }` block MUST end with a tail expression (no trailing `;`).
 
-- Pipelines & Math:
-   - Scalar pipe `|>`: passes the left operand as the first argument: `mesh |> translate(x: 1.0)`.
-   - All randomness MUST be deterministic via `rand(seed: int, x: int, y: int, z: int) -> float`.
+- Expressions & control flow:
+  - Records use parentheses: `(x: 1.0, y: 2.0, z: 3.0)`
+  - Closures require an explicit return type: `fn(u: float, v: float) -> Vertex { ... }`
+  - Conditionals require `else` and block branches: `if cond { a } else { b }`
+  - Pipelines: `x |> f(a)` passes `x` as the first argument to `f`; `xs |>> f` maps `f` over list `xs`.
+
+- Builtins:
+  - Math: `sin(x)`, `cos(x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `int(x)`
+  - PRNG: `rand(seed, x, y, z)` -> deterministic `float` in `[0.0, 1.0)`
+  - Collections: `range(start, stop)` -> `[int]`
+  - Geometry: `gridmesh(res_u, res_v, eval_point)`, `combine(surfaces)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
+  - Note: `gridmesh` invokes `eval_point` with named arguments `u` and `v`, so its parameters MUST be named `u` and `v`.
+
+- Entry point:
+  - `fn main(seed: int) -> Surface { ... }`
 ```
 
-## Variable Bindings and Pipelines
+## Language Grammar
 
-Variables are immutable. Rebind the same identifier sequentially within a scope to transform values step by step:
+Comments begin with `//` or `--` and extend to the end of the line.
+
+### Formal Grammar (EBNF)
+
+```ebnf
+program        ::= item* EOF
+
+item           ::= type_alias
+                 | const_binding
+                 | fn_def
+
+type_alias     ::= "type" IDENT "=" type ";"
+const_binding  ::= "let" IDENT (":" type)? "=" expr ";"?
+fn_def         ::= "fn" IDENT "(" param_list? ")" "->" type ( "=" expr ";"? | block )
+
+param_list     ::= param ("," param)* ","?
+param          ::= IDENT ":" type ("=" expr)?
+
+type           ::= "bool" | "int" | "float" | "Spline" | "Surface"
+                 | "[" type "]"
+                 | "(" (field_type ("," field_type)* ","?)? ")"
+                 | "fn" "(" (type ("," type)* ","?)? ")" "->" type
+                 | IDENT
+field_type     ::= IDENT ":" type
+
+block          ::= "{" stmt* expr "}"
+stmt           ::= IDENT "=" expr ";"
+                 | expr ";"
+
+expr           ::= pipe_expr
+pipe_expr      ::= or_expr ( ("|>" | "|>>") or_expr )*
+or_expr        ::= and_expr ( "||" and_expr )*
+and_expr       ::= eq_expr ( "&&" eq_expr )*
+eq_expr        ::= rel_expr ( ("==" | "!=") rel_expr )*
+rel_expr       ::= add_expr ( ("<" | "<=" | ">" | ">=") add_expr )*
+add_expr       ::= mul_expr ( ("+" | "-") mul_expr )*
+mul_expr       ::= unary_expr ( ("*" | "/" | "%") unary_expr )*
+unary_expr     ::= ("-" | "!")* postfix_expr
+
+postfix_expr   ::= atom ( call_args | "." IDENT | "[" expr "]" )*
+call_args      ::= "(" (call_arg ("," call_arg)* ","?)? ")"
+call_arg       ::= IDENT ":" expr | expr
+
+atom           ::= "true" | "false"
+                 | FLOAT | INT
+                 | "(" (record_field ("," record_field)* ","?)? ")"
+                 | "[" (expr ("," expr)* ","?)? "]"
+                 | "fn" "(" param_list? ")" "->" type expr
+                 | if_expr
+                 | IDENT
+                 | "(" expr ")"
+                 | block
+
+record_field   ::= IDENT ":" expr
+if_expr        ::= "if" expr block "else" ( block | if_expr )
+```
+
+### Key Syntax & Semantics Rules
+
+- **Records use `(...)`:** A record literal is `(x: 1.0, y: 2.0, z: 3.0)`. Record fields are structurally matched regardless of declaration order.
+- **`let` is top-level only:** Top-level constants use `let name [: Type] = expr;`. Inside `{ ... }` blocks, local bindings write `name = expr;` (without `let`) and always terminate with `;`.
+- **Immutable shadow rebinding:** Variables cannot be mutated, but you can rebind the same name sequentially inside a block:
+  ```ulam
+  r = base_r * (1.0 - 0.15 * v * v);
+  r = r + sin(theta * 16.0) * 0.12;
+  ```
+- **Explicit return types:** Both top-level `fn` definitions and inline `fn(...) -> Type ...` closures require `-> Type`.
+- **Numeric operators:**
+  - `+`, `-`, `*` preserve `int` when both operands are `int`, and promote to `float` when either operand is `float`.
+  - `/` always returns `float`.
+  - `%` operates on `int % int -> int`.
+- **Indexing:** Lists support `xs[i]` with `int` indices, including negative indices (`xs[-1]` is the last element).
+- **Pipelines:**
+  - **Scalar pipe (`|>`):** `lhs |> f(b, c)` evaluates as `f(lhs, b, c)`; `lhs |> f` evaluates as `f(lhs)`.
+  - **Pipe map (`|>>`):** `list |>> f` invokes `f(item)` for each element of `list` and returns the resulting list.
+- **Strict lexical scoping:** Functions and closures capture their enclosing lexical environment cleanly without leaking inner bindings.
+
+## Builtins Reference
+
+### Standard Structural Record Types
+
+Geometry builtins expect structurally compatible records (you may alias these under any name):
 
 ```ulam
-width = base_width * profile(u)
-width = width * (1.0 - v * taper)
-
-pos = {
-    x: (u - 0.5) * width,
-    y: v * length,
-    z: height_curve(u, v)
-}
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float); // RGB components in [0.0, 1.0]
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3, // World-space origin
+    tangent: Vec3,  // Local +Y axis
+    normal: Vec3,   // Local +X axis
+    binormal: Vec3, // Local +Z axis
+    scale: Vec3,    // Local axis scale factors (x, y, z)
+);
 ```
 
-Use pipeline operators when chaining data through functions:
+### Math & Conversions
 
-* Scalar pipe (`|>`): passes a single value as the first argument to the next function.
-* Pipe map (`|>>`): maps a function over each element of a collection.
+These functions take positional arguments:
 
-```ulam
-// Transform a geometric entity through an operation chain
-surface = base_surface |> rotate_z(angle) |> translate(offset)
+| Function | Signature | Description |
+| --- | --- | --- |
+| `sin` | `sin(x: float) -> float` | Sine of `x` (radians) |
+| `cos` | `cos(x: float) -> float` | Cosine of `x` (radians) |
+| `sqrt` | `sqrt(x: float) -> float` | Square root of `x` |
+| `abs` | `abs(x: float) -> float` | Absolute value of `x` |
+| `exp` | `exp(x: float) -> float` | Natural exponential $e^x$ |
+| `int` | `int(x: float) -> int` | Truncates `float` to `int` |
 
-// Map an operation over a collection of surfaces
-branches = segments |>> grow_surface
+> [!TIP]
+> Helpers like `clamp`, `lerp`, `smoothstep`, `min`, `max`, or `pow` (via `exp` or repeated multiplication) are not built in — define them as small pure functions in your script.
+
+### Deterministic PRNG
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `rand` | `rand(seed: int, x: int, y: int, z: int) -> float` | Stateless 64-bit spatial hash returning a deterministic value in `[0.0, 1.0)` |
+
+All procedural randomness is pure and reproducible across runs and platforms. Vary `(x, y, z)` (e.g. item index, parameter channel, branch level) to obtain independent random values from the same `seed`.
+
+### Collections
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `range` | `range(start: int, stop: int) -> [int]` | Returns integers `[start, start + 1, ..., stop - 1]` |
+
+### Geometry & Surfaces
+
+These functions support both positional and named arguments:
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `gridmesh` | `gridmesh(res_u: int, res_v: int, eval_point: fn(u: float, v: float) -> Vertex) -> Surface` | Evaluates `eval_point` on a `(res_u + 1) × (res_v + 1)` grid for `u, v ∈ [0.0, 1.0]` and triangulates it into a `Surface`. |
+| `combine` | `combine(surfaces: [Surface]) -> Surface` | Merges a list of `Surface` meshes into a single `Surface`. |
+| `spline` | `spline(points: [Vec3]) -> Spline` | Builds a $C^1$-continuous centripetal Catmull-Rom spline through `points`. |
+| `eval_frame` | `eval_frame(spline: Spline, t: float) -> Frame` | Evaluates `spline` at `t ∈ [0.0, 1.0]`, returning a `Frame` with `position`, unit `tangent`, orthonormal `normal` and `binormal`, and `scale = (x: 1.0, y: 1.0, z: 1.0)`. |
+| `place` | `place(model: Surface, on: Frame) -> Surface` | Transforms `model` into `Frame`'s coordinate system: `p' = position + normal * (scale.x * p.x) + tangent * (scale.y * p.y) + binormal * (scale.z * p.z)`. |
+
+> [!IMPORTANT]
+> **`gridmesh` callback parameter names:** `gridmesh` invokes `eval_point` using named arguments `u` and `v`. Your callback parameters **must** be named `u` and `v` (e.g. `fn(u: float, v: float) -> Vertex { ... }`).
+>
+> **Collapsed poles:** If every vertex in a `u`-row evaluates to the same 3D point (e.g. `u = 0.0` or `u = 1.0` for a cone/leaf tip or sphere pole), `gridmesh` automatically deduplicates that row into a single apex vertex and builds clean triangle fans.
+
+---
+
+## 4. Entry Point, CLI & GLB Export
+
+### Entry Point
+
+A script's entry point is `main` returning a `Surface`. Both forms are valid:
+
+- **Parameterized function (recommended):**
+  ```ulam
+  fn main(seed: int) -> Surface {
+      ...
+  }
+  ```
+  The CLI invokes `main(seed: 42)`.
+
+### CLI Usage
+
+Arguments are positional:
+
+```fish
+cargo run -- <input.ulam> [output.glb]
 ```
+
+If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the source file.
+
+### GLB Output Conventions
+
+- **Format:** glTF 2.0 binary (`.glb`) containing `POSITION`, `COLOR_0`, and triangle `indices`.
+- **Vertex colors:** Driven directly by the `color: (r, g, b)` field of the `Vertex` records returned to `gridmesh`.
+- **Material:** Single PBR material with `doubleSided: true`, `roughnessFactor: 0.6`, `metallicFactor: 0.0`. Open thin surfaces (leaves, ribbons, petals, fins) render cleanly from both sides.
 
 ## Idiomatic Script Anatomy
 
-Every `.ulam` script follows a standard declarative flow: alias contracts, math functions, helper generators, and a single pipeline assembling the final geometry.
+Every `.ulam` script follows a clean declarative layout: type aliases, constants, math helpers, parametric surface generators, and `main` assembly.
 
 ```ulam
 // --- Type Aliases ---
-type vec3 = ( x: float, y: float, z: float );
-type rgb3 = ( r: float, g: float, b: float );
-type vertex = ( pos: vec3, color: rgb3 );
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
 
-// Module-level constants
-let pi = 3.14159265359
+let pi: float = 3.14159265359;
 
-// --- Helpers ---
+// --- Math Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
 fn smoothstep(edge0: float, edge1: float, x: float) -> float {
     t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
     t * t * (3 - 2 * t)
 }
 
-// --- Parametric Geometry Generators ---
-fn leaf_lamina(seed: int = 42) -> Surface {
-    gridmesh(res_u: 48, res_v: 24, fn(u: float, v: float) -> vertex {
+// --- Parametric Surface Generator ---
+fn leaf_lamina(length: float = 6, half_width: float = 1.6) -> Surface {
+    gridmesh(res_u: 32, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
         // Normalized [u,v] domain in [0, 1]
-        length = 70;
-        max_half_width = 18;
-
-        // Planar silhouette
+        s = (v - 0.5) * 2.0;
         width_profile = sin(u * pi);
-        x = v * max_half_width * width_profile;
+
+        x = s * half_width * width_profile;
         y = u * length;
 
-        // Central midrib prominence & lateral decay
-        rib_decay = exp(-35 * v * v);
-        midrib = (1 - u) * rib_decay;
-        z = (midrib * 2.2) - (v * v / 2);
+        // Subtle midrib ridge and gentle upward cup
+        rib = (1.0 - u) * exp(-25.0 * s * s);
+        arch = -0.35 * u * u * length;
+        z = arch + rib * 0.25 + (s * s) * 0.35 * width_profile;
 
-        // Underside color styling: pale olive lamina with a lighter yellowish rib
         (
-            pos: ( x: x, y: y, z: z ),
+            position: (x: x, y: y, z: z),
             color: (
-                r: 0.52 + midrib * 0.20,
-                g: 0.60 + midrib * 0.15,
-                b: 0.44 + midrib * 0.05
-            )
+                r: 0.22 + rib * 0.25 + u * 0.08,
+                g: 0.52 + rib * 0.18,
+                b: 0.20 + rib * 0.06,
+            ),
         )
-    }
+    })
 }
 
-// --- Assembly ---
-main = leaf_lamina(seed: 101)
-    |> translate({ x: 0, y: 0, z: 1 })
+// --- Assembly along a Spline ---
+fn main(seed: int) -> Surface {
+    stem_curve = spline([
+        (x: 0.0, y: 0.0, z: 0.0),
+        (x: 0.4, y: 4.0, z: 0.2),
+        (x: -0.3, y: 8.5, z: -0.1),
+        (x: 0.2, y: 12.0, z: 0.3),
+    ]);
+
+    base_leaf = leaf_lamina(length: 4.5, half_width: 1.2);
+
+    leaves = range(0, 6) |>> fn(i: int) -> Surface {
+        t = 0.2 + (i / 6.0) * 0.75;
+        f = eval_frame(stem_curve, t);
+        jitter = 0.85 + rand(seed, i, 0, 0) * 0.3;
+        scaled_frame = (
+            position: f.position,
+            tangent: f.tangent,
+            normal: f.normal,
+            binormal: f.binormal,
+            scale: (x: jitter, y: jitter, z: jitter),
+        );
+        place(model: base_leaf, on: scaled_frame)
+    };
+
+    combine(leaves)
+}
 ```
 
-## 4. Troubleshooting Common AI Generation Mistakes
+## Common Pitfalls & Automated Critique Loop
 
-- Records are anonymous and structural.
-- rand(seed: int, x: int, y: int, z: int) is deterministic. The functional PRNG of a pure declarative language.
-- Use functional reassignment aka shadow binding: `x = x + 1;`.
-- All variable names exist in the immediate lexical scope.
-- Return records strictly conform to the expected structural type aliases.
+### Checklist to Avoid First-Pass Errors
 
-## 5. Automated Critique & Feedback Loop
+- Use `let` only at top level; omit `let` inside `{ ... }` blocks and end every binding with `;`.
+- Always annotate `-> ReturnType` on both `fn` declarations and inline `fn(...) -> Type` closures.
+- Name `gridmesh` callback parameters `u` and `v`, and return `(position: (x, y, z), color: (r, g, b))`.
+- Always include an `else { ... }` branch on `if` expressions.
+- Do not call non-existent builtins like `clamp`, `pow`, `translate`, or `rotate_z` — write small helper functions or use `place(model, on: frame)`.
 
-If you are running the compiler inside an automated critique or agentic loop (e.g., using `zerostack` or a local pipeline), pipe the compiler's diagnostic stream directly back to the LLM. 
+### Feedback Loop
 
-Error reporting provides precise dual-span labels (pointing both to the type annotation and the offending expression).
-Let me know if framing the error with a prompt helps.
+When running the compiler in an automated generation or VLM critique loop, feed the Ariadne diagnostic output directly back to the model: errors provide dual-span annotations pointing to both the expected type site and the offending expression, plus typo suggestions for identifiers and named arguments.

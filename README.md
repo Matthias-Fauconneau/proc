@@ -2,7 +2,7 @@
 
 # μλ 
 
-`µλ` is a declarative procedural geometry DSL and compiler in Rust that enforces strict lexical isolation with first-class closures, pure structural typing, and deterministic sampling to synthesize parametric surfaces directly into binary GLB assets.
+`µλ` (`ulam`) is a declarative procedural geometry DSL and compiler in Rust that enforces strict lexical isolation with first-class closures, pure structural typing, and deterministic sampling to synthesize parametric surfaces directly into binary GLB assets.
 
 Built with [Chumsky](https://github.com/zesterer/chumsky) parser combinators and [Ariadne](https://github.com/zesterer/ariadne) diagnostics, which enforces strict lexical isolation with first-class closures, pure structural typing, and deterministic geometry pipelines for reproducible geometric builds.
 
@@ -11,12 +11,12 @@ Built with [Chumsky](https://github.com/zesterer/chumsky) parser combinators and
 ## Features
 
 - **Pure Structural Record Typing:** Transparent type aliases (`type Vec3 = ( x: float, y: float, z: float )`) with zero runtime overhead and canonical alphabetical key resolution. No nominal struct boilerplate.
-- **Direct Binary GLB Emission:** Compiles surface grids and solid geometries directly into binary glTF buffers with standard vertex attributes (`POSITION`, `COLOR_0`, `NORMAL`).
-- **Deterministic Procedural Math:** Stateless SplitMix64 pseudo-random generation (`rand(seed: int, index: int)`) ensures exact byte-level mesh reproducibility across platforms.
+- **Direct Binary GLB Emission:** Compiles parametric surfaces directly into binary glTF 2.0 assets with double-sided PBR materials and vertex attributes (`POSITION`, `COLOR_0`).
+- **Deterministic Procedural Math:** Stateless spatial hashing (`rand(seed: int, x: int, y: int, z: int) -> float`) ensures exact byte-level mesh reproducibility across platforms.
 - **Strict Lexical Scoping:** Cactus stack environment with zero-allocation child frames (`enter_scope()`) preventing variable leaks between sweeps, loops, and pipeline stages.
 - **Rich Multi-Span Diagnostics:** Ariadne-powered error reporting with dual spans, Levenshtein typo candidate suggestions, and cycle tracing for recursive type aliases.
-- **Pipeline Syntax:** Native support for scalar pipelines (`|>`) and parametric grid sweeps (`|>>`).
-- **Ergonomic Declarations**
+- **Pipeline Syntax:** Native support for scalar pipelines (`|>`) and collection mapping (`|>>`).
+- **Ergonomic Declarations:** Concise top-level `let` bindings, expression-bodied functions, default parameters, and named or positional call arguments.
 
 ---
 
@@ -28,18 +28,25 @@ Records are anonymous, open, and purely structural. Fields are sorted canonicall
 ```ulam
 type Vec3   = ( x: float, y: float, z: float );
 type Color  = ( r: float, g: float, b: float );
-type Vertex = ( pos: Vec3, color: Color );
+type Vertex = ( position: Vec3, color: Color );
 ```
 
 ### Deterministic PRNG
-Stateful entropy sources like system random are disabled. Procedural variations rely on stateless integer seed indexing:
+Stateful entropy sources like system random are disabled. Procedural variations rely on stateless integer coordinate hashing:
 
-```cad
-fn scatter_spines(count: int, seed: int = 1337) -> geometry {
+```ulam
+fn varied_frame(curve: Spline, i: int, seed: int = 1337) -> Frame {
     // rand produces identical float values in [0.0, 1.0) on every build
-    let height = 10.0 + rand(seed: seed, index: 1) * 5.0;
-    let radius = 0.5 + rand(seed: seed, index: 2) * 0.2;
-    cylinder(r: radius, h: height)
+    t = i / 8.0;
+    f = eval_frame(curve, t);
+    s = 0.8 + rand(seed, i, 0, 0) * 0.4;
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: f.normal,
+        binormal: f.binormal,
+        scale: (x: s, y: s, z: s),
+    )
 }
 ```
 
@@ -48,7 +55,7 @@ fn scatter_spines(count: int, seed: int = 1337) -> geometry {
 ## Architecture
 
 ```
-                    Source Code (.shape)
+                    Source Code (.ulam)
                              │
                              ▼
               ┌─────────────────────────────┐
@@ -79,12 +86,12 @@ Diagnostics are emitted via Ariadne. Errors highlight the site of declaration al
 
 ```text
 Error[E0115]: Function `leaf_vertex` returned value of unexpected type
-   ╭─[examples/grey_mangrove.shape:88:31]
+   ╭─[examples/leaf.ulam:88:31]
    │
  88 │ fn leaf_vertex(u: float) -> Vertex {
     │                             ────── expected `Vertex` due to this return type annotation
- 89 │     ( pos: ( x: 0.0, y: u ) )
-    │     ───────────────────────── this expression produces `{ pos: { x: float, y: float } }`
+ 89 │     ( position: ( x: 0.0, y: u ) )
+    │     ────────────────────────────── this expression produces `( position: ( x: float, y: float ) )`
 ────╯
 ```
 
@@ -99,12 +106,14 @@ Error[E0115]: Function `leaf_vertex` returned value of unexpected type
 ```fish
 git clone https://github.com/Matthias-Fauconneau/ulam.git
 cd ulam
-cargo run examples/grey_mangrove.ul -o mangrove.glb
+cargo run -- examples/triptych.ulam examples/triptych.glb
 ```
+
+If `output.glb` is omitted, the compiler outputs `<input>.glb` next to the source file.
 
 ## AI-Assisted Authoring
 
-`ulam` is designed from the ground up to integrate cleanly into automated generation and Vision-Language Model (VLM) critique loops. 
+`ulam` is designed from the ground up to integrate cleanly into automated generation and Vision-Language Model (VLM) critique loops.
 
 For syntax guidelines, strict typing invariants, canonical generator patterns (`gridmesh`), and prompting rules tailored for code-generation models, see the authoring reference:
 
@@ -116,10 +125,10 @@ For syntax guidelines, strict typing invariants, canonical generator patterns (`
 
 Copyright (c) 2026 Matthias Fauconneau. All rights reserved.
 
-The source code in this repository is published for demonstration, research 
-evaluation, and portfolio review only. No license is granted to copy, 
-redistribute, modify, or embed this software into commercial or third-party 
+The source code in this repository is published for demonstration, research
+evaluation, and portfolio review only. No license is granted to copy,
+redistribute, modify, or embed this software into commercial or third-party
 projects without prior written permission.
 
-For licensing inquiries or research collaborations, reach out directly at:  
+For licensing inquiries or research collaborations, reach out directly at:
 **matthias.fauconneau@gmail.com**
