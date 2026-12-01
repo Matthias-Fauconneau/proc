@@ -322,7 +322,16 @@ fn main(seed: int) -> Surface {
 - Name `gridmesh` callback parameters `u` and `v`, and return `(position: (x, y, z), color: (r, g, b))`.
 - Always include an `else { ... }` branch on `if` expressions.
 - Do not call non-existent builtins like `clamp`, `pow`, `translate`, or `rotate_z` — write small helper functions or use `place(model, on: frame)`.
+- Omit trailing commas on multi-line `fn(...)` parameter lists (e.g. write `b: int\n)` rather than `b: int,\n)`).
 
-### Feedback Loop
+### Visual Inspection & Feedback Loop
 
-When running the compiler in an automated generation or VLM critique loop, feed the Ariadne diagnostic output directly back to the model: errors provide dual-span annotations pointing to both the expected type site and the offending expression, plus typo suggestions for identifiers and named arguments.
+Render exported `.glb` models directly with `glbviewer` to inspect geometry, proportions, and vertex colors from multiple angles:
+
+```fish
+glbviewer --output preview.png --size 1280x960 --view iso model.glb
+```
+
+When running the compiler in an automated generation or VLM critique loop:
+1. Pipe Ariadne compiler diagnostics back to the model — errors provide dual-span annotations pointing to both the expected type site and the offending expression, plus typo suggestions for identifiers and named arguments.
+2. Render the resulting `.glb` with `glbviewer --output ... --view ...` and feed the image to a VLM to catch geometric artifacts (kinks, pinched poles, intersecting parts, or scale imbalances).

@@ -408,7 +408,7 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 				}
 			}
 
-			println!("GridMesh generated: {} vertices, {} triangles", positions.len(), indices.len());
+			//println!("GridMesh generated: {} vertices, {} triangles", positions.len(), indices.len());
 			Ok(Value::Surface(Rc::new(Surface {
 				positions,
 				colors,
