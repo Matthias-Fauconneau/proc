@@ -4,3 +4,4 @@ package = {name = 'ulam', version = '0.1.0', edition = '2024'}
 chumsky = '*'
 ariadne = '*'
 strsim = '*'
+image = { version = '0.25', default-features = false, features = ['png'] }

@@ -21,11 +21,21 @@ impl Default for PbrMaterial {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct TextureData {
+	pub width: u32,
+	pub height: u32,
+	/// Row-major sRGB bytes (width * height * 3)
+	pub rgb: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SubMesh {
 	pub positions: Vec<[f32; 3]>,
 	pub colors: Vec<[f32; 3]>,
+	pub uvs: Vec<[f32; 2]>,
 	pub indices: Vec<[u32; 3]>,
 	pub material: PbrMaterial,
+	pub texture: Option<Rc<TextureData>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,8 +67,28 @@ impl Surface {
 			submeshes: vec![SubMesh {
 				positions,
 				colors,
+				uvs: Vec::new(),
 				indices,
 				material: PbrMaterial::default(),
+				texture: None,
+			}],
+		}
+	}
+
+	pub fn from_textured_mesh(
+		positions: Vec<[f32; 3]>,
+		uvs: Vec<[f32; 2]>,
+		indices: Vec<[u32; 3]>,
+		texture: Rc<TextureData>,
+	) -> Self {
+		Self {
+			submeshes: vec![SubMesh {
+				positions,
+				colors: Vec::new(),
+				uvs,
+				indices,
+				material: PbrMaterial::default(),
+				texture: Some(texture),
 			}],
 		}
 	}
@@ -75,8 +105,10 @@ impl Surface {
 				.map(|sm| SubMesh {
 					positions: sm.positions.clone(),
 					colors: sm.colors.clone(),
+					uvs: sm.uvs.clone(),
 					indices: sm.indices.clone(),
 					material,
+					texture: sm.texture.clone(),
 				})
 				.collect(),
 		}
@@ -95,7 +127,9 @@ impl Surface {
 					positions: sm.positions.iter().map(|&p| mat.transform_point(p)).collect(),
 					indices: sm.indices.clone(),
 					colors: sm.colors.clone(),
+					uvs: sm.uvs.clone(),
 					material: sm.material,
+					texture: sm.texture.clone(),
 				})
 				.collect(),
 		}
@@ -110,13 +144,19 @@ impl Surface {
 					continue;
 				}
 				let key = (sm.material.roughness.to_bits(), sm.material.metallic.to_bits());
-				if let Some(target) = grouped
-					.iter_mut()
-					.find(|g| (g.material.roughness.to_bits(), g.material.metallic.to_bits()) == key)
-				{
+				let same_tex = |a: &Option<Rc<TextureData>>, b: &Option<Rc<TextureData>>| match (a, b) {
+					(None, None) => true,
+					(Some(ra), Some(rb)) => Rc::ptr_eq(ra, rb),
+					_ => false,
+				};
+				if let Some(target) = grouped.iter_mut().find(|g| {
+					(g.material.roughness.to_bits(), g.material.metallic.to_bits()) == key
+						&& same_tex(&g.texture, &sm.texture)
+				}) {
 					let base_offset = target.positions.len() as u32;
 					target.positions.extend_from_slice(&sm.positions);
 					target.colors.extend_from_slice(&sm.colors);
+					target.uvs.extend_from_slice(&sm.uvs);
 					for tri in &sm.indices {
 						target.indices.push([tri[0] + base_offset, tri[1] + base_offset, tri[2] + base_offset]);
 					}

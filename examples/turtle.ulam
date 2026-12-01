@@ -68,7 +68,7 @@ fn upright_frame(curve: Spline, t: float) -> Frame {
 
 // --- Carapace (Warm Amber-Chestnut Dome with Polygonal Scutes & Cream Seams) ---
 fn carapace(seed: int) -> Surface {
-    gridmesh(res_u: 96, res_v: 128, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 48, res_v: 72, tex_res: 256, eval_point: fn(u: float, v: float) -> Vertex {
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
@@ -165,7 +165,7 @@ fn head_and_neck(seed: int) -> Surface {
         (x: 0.0, y: 0.26, z: 2.90),
     ]);
 
-    gridmesh(res_u: 120, res_v: 64, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 52, res_v: 28, tex_res: 256, eval_point: fn(u: float, v: float) -> Vertex {
         f = upright_frame(curve, u);
         theta = v * 2.0 * pi;
         ct = cos(theta);
@@ -250,9 +250,10 @@ fn flipper_mesh(
     arch_y: float,
     res_u: int,
     res_v: int,
+    tex_res: int,
     seed: int
 ) -> Surface {
-    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: res_u, res_v: res_v, tex_res: tex_res, eval_point: fn(u: float, v: float) -> Vertex {
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
@@ -352,14 +353,14 @@ fn main(seed: int) -> Surface {
     front_l = place(
         model: flipper_mesh(
             side: -1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
-            drop_y: 0.85, arch_y: 0.15, res_u: 110, res_v: 64, seed: seed + 20,
+            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 256, seed: seed + 20,
         ),
         on: place_frame(-0.98, 0.00, 0.92),
     );
     front_r = place(
         model: flipper_mesh(
             side: 1.0, length: 1.95, max_chord: 0.44, sweep_back: 1.25,
-            drop_y: 0.85, arch_y: 0.15, res_u: 110, res_v: 64, seed: seed + 30,
+            drop_y: 0.85, arch_y: 0.15, res_u: 40, res_v: 24, tex_res: 256, seed: seed + 30,
         ),
         on: place_frame(0.98, 0.00, 0.92),
     );
@@ -368,14 +369,14 @@ fn main(seed: int) -> Surface {
     rear_l = place(
         model: flipper_mesh(
             side: -1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
-            drop_y: 0.18, arch_y: 0.04, res_u: 56, res_v: 36, seed: seed + 40,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 192, seed: seed + 40,
         ),
         on: place_frame(-0.68, -0.02, -1.18),
     );
     rear_r = place(
         model: flipper_mesh(
             side: 1.0, length: 0.92, max_chord: 0.34, sweep_back: 0.78,
-            drop_y: 0.18, arch_y: 0.04, res_u: 56, res_v: 36, seed: seed + 50,
+            drop_y: 0.18, arch_y: 0.04, res_u: 24, res_v: 18, tex_res: 192, seed: seed + 50,
         ),
         on: place_frame(0.68, -0.02, -1.18),
     );

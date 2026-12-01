@@ -12,7 +12,11 @@ use crate::{
 		Parameter,
 	},
 };
-use super::{frame::Frame, spline::Spline, surface::Surface};
+use super::{
+	frame::Frame,
+	spline::Spline,
+	surface::{Surface, TextureData},
+};
 
 // fixme: glam?
 #[allow(non_camel_case_types)]
@@ -403,17 +407,60 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 				}),
 				default: None,
 			},
+			Parameter {
+				name: nospan("tex_res"),
+				ty: nospan(usize::expected_type()),
+				default: None,
+			},
 		],
 		Rc::<Surface>::expected_type(),
 		|env, args: &mut Args| {
 			let res_u = args.get_or("res_u", 4)?;
 			let res_v = args.get_or("res_v", 4)?;
 			let eval_point = args.get::<Value>("eval_point")?;
+			let tex_res = args.get_or("tex_res", 0usize)?;
 			let mut positions = Vec::new();
 			let mut colors = Vec::new();
+			let mut uvs = Vec::new();
 			let mut grid_idx = vec![vec![0u32; res_v + 1]; res_u + 1];
 
 			let eps_sq = 1e-8;
+			let span = args.call_span;
+
+			let eval_uv = |env: &mut Environment<'t>, u: f32, v: f32| -> Result<'t, (vec3, rgb3)> {
+				let p = env.invoke_callable(
+					Spanned::new(eval_point.clone(), span),
+					&[
+						EvaluatedArg {
+							name: Some(Spanned::new("u", span)),
+							value: Spanned::new(Value::Float(u), span),
+							span,
+						},
+						EvaluatedArg {
+							name: Some(Spanned::new("v", span)),
+							value: Spanned::new(Value::Float(v), span),
+							span,
+						},
+					],
+					span,
+				)?;
+				let Value::Record(ref p) = p else {
+					return Err(TypeError::Mismatch {
+						expected: Spanned::new(
+							Type {
+								kind: TypeKind::Record(vec![
+									("position", Spanned::new(vec3::expected_type(), Span::default())),
+									("color", Spanned::new(rgb3::expected_type(), Span::default())),
+								]),
+								alias: Some("vertex"),
+							},
+							Span::default(),
+						),
+						actual: Spanned::new(p.type_of(), Span::default()),
+					});
+				};
+				Ok((extract::<vec3>(p, "position", span)?, extract::<rgb3>(p, "color", span)?))
+			};
 
 			for i in 0..=res_u {
 				let u = i as f32 / res_u as f32;
@@ -421,41 +468,7 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 
 				for j in 0..=res_v {
 					let v = j as f32 / res_v as f32;
-					let span = args.call_span;
-					let p = env.invoke_callable(
-						Spanned::new(eval_point.clone(), span),
-						&[
-							EvaluatedArg {
-								name: Some(Spanned::new("u", span)),
-								value: Spanned::new(Value::Float(u), span),
-								span,
-							},
-							EvaluatedArg {
-								name: Some(Spanned::new("v", span)),
-								value: Spanned::new(Value::Float(v), span),
-								span,
-							},
-						],
-						span,
-					)?;
-
-					let Value::Record(ref p) = p else {
-						return Err(TypeError::Mismatch {
-							expected: Spanned::new(
-								Type {
-									kind: TypeKind::Record(vec![
-										("position", Spanned::new(vec3::expected_type(), Span::default())),
-										("color", Spanned::new(rgb3::expected_type(), Span::default())),
-									]),
-									alias: Some("vertex"),
-								},
-								Span::default(),
-							),
-							actual: Spanned::new(p.type_of(), Span::default()),
-						});
-					};
-
-					let vec3(position): vec3 = extract(p, "position", span)?;
+					let (vec3(position), rgb3(color)) = eval_uv(env, u, v)?;
 
 					// Detect collapsed edges (e.g. apex tip at u=1.0 or base at u=0.0)
 					let mut deduplicated_id = None;
@@ -473,7 +486,11 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 						None => {
 							let new_id = positions.len() as u32;
 							positions.push(position);
-							colors.push(extract::<rgb3>(p, "color", span)?.0);
+							if tex_res == 0 {
+								colors.push(color);
+							} else {
+								uvs.push([u, v]);
+							}
 							if row_anchor.is_none() {
 								row_anchor = Some((new_id, position));
 							}
@@ -544,7 +561,35 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 			}
 
 			//println!("GridMesh generated: {} vertices, {} triangles", positions.len(), indices.len());
-			Ok(Value::Surface(Rc::new(Surface::from_mesh(positions, colors, indices))))
+			if tex_res > 0 {
+				let w = tex_res as u32;
+				let h = tex_res as u32;
+				let mut rgb = Vec::with_capacity(tex_res * tex_res * 3);
+				let linear_to_srgb_u8 = |c: f32| -> u8 {
+					let c = c.clamp(0.0, 1.0);
+					let s = if c <= 0.0031308 {
+						12.92 * c
+					} else {
+						1.055 * c.powf(1.0 / 2.4) - 0.055
+					};
+					(s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+				};
+				// Row 0 = top of image (v = 0 in glTF UV space)
+				for py in 0..tex_res {
+					let v = (py as f32 + 0.5) / tex_res as f32;
+					for px in 0..tex_res {
+						let u = (px as f32 + 0.5) / tex_res as f32;
+						let (_, rgb3(col)) = eval_uv(env, u, v)?;
+						rgb.push(linear_to_srgb_u8(col[0]));
+						rgb.push(linear_to_srgb_u8(col[1]));
+						rgb.push(linear_to_srgb_u8(col[2]));
+					}
+				}
+				let tex = Rc::new(TextureData { width: w, height: h, rgb });
+				Ok(Value::Surface(Rc::new(Surface::from_textured_mesh(positions, uvs, indices, tex))))
+			} else {
+				Ok(Value::Surface(Rc::new(Surface::from_mesh(positions, colors, indices))))
+			}
 		},
 	);
 }

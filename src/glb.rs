@@ -1,13 +1,22 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
-use crate::surface::{PbrMaterial, SubMesh, Surface};
+use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
+use crate::surface::{PbrMaterial, SubMesh, Surface, TextureData};
 
 #[cfg(test)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+}
+
+fn encode_png_rgb(tex: &TextureData) -> io::Result<Vec<u8>> {
+    let mut png_bytes = Vec::new();
+    PngEncoder::new(&mut png_bytes)
+        .write_image(&tex.rgb, tex.width, tex.height, ColorType::Rgb8.into())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(png_bytes)
 }
 
 fn compute_smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
@@ -55,8 +64,10 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     let submesh = SubMesh {
         positions: mesh.positions.clone(),
         colors: mesh.colors.clone(),
+        uvs: Vec::new(),
         indices,
         material: PbrMaterial::default(),
+        texture: None,
     };
     export_submeshes_glb(path, &[submesh])
 }
@@ -66,8 +77,10 @@ pub fn export_surface_glb<P: AsRef<Path>>(path: P, surface: &Surface) -> io::Res
         let empty = SubMesh {
             positions: Vec::new(),
             colors: Vec::new(),
+            uvs: Vec::new(),
             indices: Vec::new(),
             material: PbrMaterial::default(),
+            texture: None,
         };
         return export_submeshes_glb(path, &[empty]);
     }
@@ -80,6 +93,8 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
     let mut primitives_json = Vec::with_capacity(submeshes.len());
     let mut accessors_json = Vec::new();
     let mut buffer_views_json = Vec::new();
+    let mut images_json = Vec::new();
+    let mut textures_json = Vec::new();
 
     for (mat_idx, sm) in submeshes.iter().enumerate() {
         let has_colors = if sm.colors.is_empty() {
@@ -96,6 +111,8 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
                 ),
             ));
         };
+
+        let has_uvs = !sm.uvs.is_empty() && sm.uvs.len() == sm.positions.len();
 
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
@@ -175,8 +192,35 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
             normals.len()
         ));
 
+        let mut attr_fields = vec![
+            format!(r#""POSITION":{}"#, pos_acc),
+            format!(r#""NORMAL":{}"#, norm_acc),
+        ];
+
+        // Optional UVs
+        if has_uvs {
+            let uv_bv = buffer_views_json.len();
+            let uv_acc = accessors_json.len();
+            let uvs_offset = bin_data.len();
+            for uv in &sm.uvs {
+                bin_data.extend_from_slice(&uv[0].to_le_bytes());
+                bin_data.extend_from_slice(&uv[1].to_le_bytes());
+            }
+            let uvs_length = bin_data.len() - uvs_offset;
+            buffer_views_json.push(format!(
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}"#,
+                uvs_offset, uvs_length
+            ));
+            accessors_json.push(format!(
+                r#"{{"bufferView":{},"byteOffset":0,"componentType":5126,"count":{},"type":"VEC2"}}"#,
+                uv_bv,
+                sm.uvs.len()
+            ));
+            attr_fields.push(format!(r#""TEXCOORD_0":{}"#, uv_acc));
+        }
+
         // Optional Vertex Colors
-        let (base_color_factor, attributes_json) = if has_colors {
+        if has_colors {
             let col_bv = buffer_views_json.len();
             let col_acc = accessors_json.len();
             let colors_offset = bin_data.len();
@@ -195,28 +239,61 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
                 col_bv,
                 sm.colors.len()
             ));
-            (
-                "[1.0,1.0,1.0,1.0]",
-                format!(r#"{{"POSITION":{},"NORMAL":{},"COLOR_0":{}}}"#, pos_acc, norm_acc, col_acc),
-            )
+            attr_fields.push(format!(r#""COLOR_0":{}"#, col_acc));
+        }
+
+        // Optional Embedded PNG Texture
+        let tex_json = if let Some(ref tex) = sm.texture {
+            while bin_data.len() % 4 != 0 {
+                bin_data.push(0x00);
+            }
+            let png_bytes = encode_png_rgb(tex)?;
+            let img_bv = buffer_views_json.len();
+            let img_offset = bin_data.len();
+            bin_data.extend_from_slice(&png_bytes);
+            let img_length = bin_data.len() - img_offset;
+            while bin_data.len() % 4 != 0 {
+                bin_data.push(0x00);
+            }
+            buffer_views_json.push(format!(
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+                img_offset, img_length
+            ));
+            let img_idx = images_json.len();
+            images_json.push(format!(
+                r#"{{"bufferView":{},"mimeType":"image/png"}}"#,
+                img_bv
+            ));
+            let tex_idx = textures_json.len();
+            textures_json.push(format!(
+                r#"{{"sampler":0,"source":{}}}"#,
+                img_idx
+            ));
+            format!(r#","baseColorTexture":{{"index":{}}}"#, tex_idx)
         } else {
-            (
-                "[0.3,0.7,0.3,1.0]",
-                format!(r#"{{"POSITION":{},"NORMAL":{}}}"#, pos_acc, norm_acc),
-            )
+            String::new()
+        };
+
+        let base_color_factor = if has_colors || sm.texture.is_some() {
+            "[1.0,1.0,1.0,1.0]"
+        } else {
+            "[0.3,0.7,0.3,1.0]"
         };
 
         materials_json.push(format!(
-            r#"{{"name":"Material_{}","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":{},"metallicFactor":{}}}}}"#,
+            r#"{{"name":"Material_{}","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":{},"metallicFactor":{}{}}}}}"#,
             mat_idx,
             base_color_factor,
             sm.material.roughness,
-            sm.material.metallic
+            sm.material.metallic,
+            tex_json
         ));
 
         primitives_json.push(format!(
-            r#"{{"attributes":{},"indices":{},"material":{},"mode":4}}"#,
-            attributes_json, idx_acc, mat_idx
+            r#"{{"attributes":{{{}}},"indices":{},"material":{},"mode":4}}"#,
+            attr_fields.join(","),
+            idx_acc,
+            mat_idx
         ));
     }
 
@@ -226,13 +303,24 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
     }
     let total_bin_len = bin_data.len() as u32;
 
+    let tex_chunks = if images_json.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#","samplers":[{{"magFilter":9729,"minFilter":9987,"wrapS":33071,"wrapT":33071}}],"images":[{}],"textures":[{}]"#,
+            images_json.join(","),
+            textures_json.join(",")
+        )
+    };
+
     let json_text = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{}],"meshes":[{{"primitives":[{}]}}],"accessors":[{}],"bufferViews":[{}],"buffers":[{{"byteLength":{}}}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{}],"meshes":[{{"primitives":[{}]}}],"accessors":[{}],"bufferViews":[{}],"buffers":[{{"byteLength":{}}}]{}}}"#,
         materials_json.join(","),
         primitives_json.join(","),
         accessors_json.join(","),
         buffer_views_json.join(","),
         total_bin_len,
+        tex_chunks,
     );
 
     let mut json_bytes = json_text.into_bytes();
@@ -260,6 +348,7 @@ fn export_submeshes_glb<P: AsRef<Path>>(path: P, submeshes: &[SubMesh]) -> io::R
 mod tests {
     use super::*;
     use std::fs;
+    use std::rc::Rc;
 
     #[test]
     fn test_export_glb_with_and_without_vertex_colors() {
@@ -359,6 +448,32 @@ mod tests {
         assert!(json_str.contains(r#""roughnessFactor":0.85,"metallicFactor":0.9"#));
         assert!(json_str.contains(r#""material":0"#));
         assert!(json_str.contains(r#""material":1"#));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_export_surface_glb_with_texture() {
+        let path = std::env::temp_dir().join("test_textured.glb");
+        let tex = Rc::new(TextureData {
+            width: 2,
+            height: 2,
+            rgb: vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255],
+        });
+        let s = Surface::from_textured_mesh(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            vec![[0, 1, 2]],
+            tex,
+        );
+        export_surface_glb(&path, &s).expect("textured export should succeed");
+
+        let bytes = fs::read(&path).unwrap();
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json_str = std::str::from_utf8(&bytes[20..20 + json_len]).unwrap().trim();
+        assert!(json_str.contains(r#""TEXCOORD_0":3"#));
+        assert!(json_str.contains(r#""mimeType":"image/png""#));
+        assert!(json_str.contains(r#""baseColorTexture":{"index":0}"#));
 
         let _ = fs::remove_file(&path);
     }
