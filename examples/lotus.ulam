@@ -1,0 +1,296 @@
+// Procedural Lotus Blossom & Lily Pad
+// Demonstrates structural typing, splines, frames, gridmesh, pipelines, and deterministic PRNG.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn mix_color(a: Color, b: Color, t: float) -> Color {
+    k = clamp(t, 0.0, 1.0);
+    (
+        r: lerp(a.r, b.r, k),
+        g: lerp(a.g, b.g, k),
+        b: lerp(a.b, b.b, k),
+    )
+}
+
+fn radial_frame(pos: Vec3, theta: float, tilt: float, s: float) -> Frame {
+    st = sin(tilt);
+    ct = cos(tilt);
+    cs = cos(theta);
+    sn = sin(theta);
+
+    normal = (x: -sn, y: 0.0, z: cs);
+    tangent = (x: cs * st, y: ct, z: sn * st);
+    binormal = (x: -cs * ct, y: st, z: -sn * ct);
+
+    (
+        position: pos,
+        tangent: tangent,
+        normal: normal,
+        binormal: binormal,
+        scale: (x: s, y: s, z: s),
+    )
+}
+
+// --- 1. Lily Pad ---
+fn lily_pad(radius: float = 6.5) -> Surface {
+    notch = 0.22;
+    gridmesh(res_u: 28, res_v: 64, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = notch + v * (2.0 * pi - 2.0 * notch);
+
+        // Gentle organic edge undulation and radial vein ripples
+        vein = cos(theta * 14.0);
+        edge_wave = 1.0 + 0.03 * cos(theta * 7.0) + 0.015 * vein;
+        r = u * radius * edge_wave;
+
+        // Upturned rim and subtle radial vein relief
+        rim = u * u * u * u * 0.42;
+        vein_ridge = vein * 0.04 * u * (1.0 - 0.5 * u);
+        y = rim + vein_ridge;
+
+        // Color: deep forest green center to vibrant emerald, with a warm bronze rim
+        deep_green = (r: 0.08, g: 0.28, b: 0.14);
+        mid_green = (r: 0.16, g: 0.48, b: 0.20);
+        rim_tint = (r: 0.42, g: 0.46, b: 0.16);
+
+        c = mix_color(deep_green, mid_green, u * 1.1);
+        c = mix_color(c, rim_tint, clamp((u - 0.82) / 0.18, 0.0, 1.0));
+        c = (
+            r: c.r + vein * 0.02 * u,
+            g: c.g + vein * 0.03 * u,
+            b: c.b,
+        );
+
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: c,
+        )
+    })
+}
+
+// --- 2. Curved Stem swept along a Spline ---
+fn stem_surface(curve: Spline, base_r: float = 0.24, tip_r: float = 0.16) -> Surface {
+    gridmesh(res_u: 40, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = lerp(base_r, tip_r, u);
+
+        // Subtle longitudinal fluting
+        r = r * (1.0 + 0.05 * cos(theta * 6.0));
+
+        ox = cos(theta) * r;
+        oz = sin(theta) * r;
+
+        pos = (
+            x: f.position.x + f.normal.x * ox + f.binormal.x * oz,
+            y: f.position.y + f.normal.y * ox + f.binormal.y * oz,
+            z: f.position.z + f.normal.z * ox + f.binormal.z * oz,
+        );
+
+        c = mix_color(
+            (r: 0.14, g: 0.34, b: 0.15),
+            (r: 0.30, g: 0.54, b: 0.24),
+            u,
+        );
+
+        (position: pos, color: c)
+    })
+}
+
+// --- 3. Lotus Petal ---
+fn lotus_petal(length: float = 2.6, max_width: float = 0.95, cup: float = 0.45) -> Surface {
+    gridmesh(res_u: 28, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        // s in [-1, 1] across width, u in [0, 1] from base to pointed tip
+        s = (v - 0.5) * 2.0;
+
+        // Teardrop silhouette: narrow base, full belly, pointed apex
+        width_env = sin(u * pi) * (0.45 + 0.55 * (1.0 - u));
+        x = s * max_width * width_env;
+        y = u * length;
+
+        // Boat-like transverse cup + gentle longitudinal S-curve
+        transverse_cup = (1.0 - s * s) * cup * sin(u * pi);
+        longitudinal_bow = sin(u * pi) * 0.42 - u * u * 0.25;
+        vein_groove = exp(-18.0 * s * s) * 0.05 * sin(u * pi);
+        z = longitudinal_bow - transverse_cup + vein_groove;
+
+        // Creamy base -> soft blush -> rose-magenta tip
+        cream = (r: 0.98, g: 0.94, b: 0.88);
+        blush = (r: 0.96, g: 0.68, b: 0.76);
+        rose  = (r: 0.86, g: 0.32, b: 0.50);
+
+        c = mix_color(cream, blush, clamp(u * 1.4, 0.0, 1.0));
+        c = mix_color(c, rose, clamp((u - 0.55) / 0.45, 0.0, 1.0));
+
+        (
+            position: (x: x, y: y, z: z),
+            color: c,
+        )
+    })
+}
+
+// --- 4. Seed Pod Receptacle ---
+fn seed_pod(height: float = 0.95, top_radius: float = 0.72) -> Surface {
+    gridmesh(res_u: 24, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+
+        // Inverted bell profile closing to a flat-domed crown at u = 1.0
+        r = if u < 0.72 {
+            t = u / 0.72;
+            lerp(0.18, top_radius, sin(t * pi * 0.5))
+        } else {
+            t = (u - 0.72) / 0.28;
+            top_radius * cos(t * pi * 0.5)
+        };
+
+        y = if u < 0.72 {
+            (u / 0.72) * height
+        } else {
+            t = (u - 0.72) / 0.28;
+            height + 0.10 * sin(t * pi)
+        };
+
+        // Subtle dimpling on the top crown
+        dimple = if u >= 0.72 {
+            0.03 * cos(theta * 9.0) * sin(((u - 0.72) / 0.28) * pi)
+        } else {
+            0.0
+        };
+
+        base_c = (r: 0.48, g: 0.62, b: 0.22);
+        crown_c = (r: 0.78, g: 0.74, b: 0.26);
+        c = mix_color(base_c, crown_c, clamp((u - 0.4) / 0.6, 0.0, 1.0));
+
+        (
+            position: (x: cos(theta) * r, y: y + dimple, z: sin(theta) * r),
+            color: c,
+        )
+    })
+}
+
+// --- 5. Stamen ---
+fn stamen(height: float = 0.95) -> Surface {
+    gridmesh(res_u: 12, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        // Thin filament widening into an anther at the tip
+        anther = exp(-60.0 * (u - 0.88) * (u - 0.88));
+        r = (0.025 + 0.045 * anther) * (1.0 - 0.85 * u * u * u);
+        y = u * height;
+
+        // Slight inward curve
+        z = 0.14 * sin(u * pi);
+
+        c = mix_color(
+            (r: 0.96, g: 0.88, b: 0.45),
+            (r: 0.95, g: 0.65, b: 0.12),
+            clamp((u - 0.65) / 0.35, 0.0, 1.0),
+        );
+
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r + z),
+            color: c,
+        )
+    })
+}
+
+// --- Blossom Ring Helper ---
+fn petal_ring(
+    petal: Surface,
+    center: Vec3,
+    count: int,
+    ring_radius: float,
+    tilt_rad: float,
+    angle_offset: float,
+    scale_base: float,
+    layer_id: int,
+    seed: int
+) -> Surface {
+    placed = range(0, count) |>> fn(i: int) -> Surface {
+        jitter_a = (rand(seed, layer_id, i, 0) - 0.5) * 0.08;
+        jitter_t = (rand(seed, layer_id, i, 1) - 0.5) * 0.09;
+        jitter_s = scale_base * (0.93 + rand(seed, layer_id, i, 2) * 0.14);
+
+        theta = angle_offset + (i / (count * 1.0)) * 2.0 * pi + jitter_a;
+        pos = (
+            x: center.x + cos(theta) * ring_radius,
+            y: center.y,
+            z: center.z + sin(theta) * ring_radius,
+        );
+        f = radial_frame(pos, theta, tilt_rad + jitter_t, jitter_s);
+        place(model: petal, on: f)
+    };
+    combine(placed)
+}
+
+// --- Entry Point ---
+fn main(seed: int) -> Surface {
+    // Graceful S-curved stem rising from beneath the lily pad
+    stem_curve = spline([
+        (x: -1.8, y: -1.6, z: -0.8),
+        (x: -0.9, y: 0.2,  z: -0.4),
+        (x:  0.3, y: 2.0,  z:  0.2),
+        (x:  0.0, y: 3.4,  z:  0.0),
+    ]);
+    head_frame = eval_frame(stem_curve, 1.0);
+    head = head_frame.position;
+
+    pad = place(
+        model: lily_pad(radius: 6.2),
+        on: radial_frame((x: -1.2, y: 0.0, z: -0.5), 0.7, 0.0, 1.0),
+    );
+    stem = stem_surface(stem_curve);
+
+    // Three concentric petal tiers
+    inner_petal = lotus_petal(length: 2.2, max_width: 0.75, cup: 0.42);
+    mid_petal   = lotus_petal(length: 2.65, max_width: 0.95, cup: 0.45);
+    outer_petal = lotus_petal(length: 2.85, max_width: 1.05, cup: 0.35);
+
+    inner_ring = petal_ring(inner_petal, head, 6,  0.24, 0.40, 0.0,        0.95, 1, seed);
+    mid_ring   = petal_ring(mid_petal,   head, 8,  0.32, 0.76, pi / 8.0,   1.00, 2, seed);
+    outer_ring = petal_ring(outer_petal, head, 10, 0.40, 1.12, pi / 10.0,  1.05, 3, seed);
+
+    pod = place(
+        model: seed_pod(),
+        on: radial_frame(head, 0.0, 0.0, 1.0),
+    );
+
+    base_stamen = stamen();
+    stamens = range(0, 18) |>> fn(i: int) -> Surface {
+        theta = (i / 18.0) * 2.0 * pi;
+        tilt = 0.28 + (rand(seed, 4, i, 0) - 0.5) * 0.12;
+        s = 0.9 + rand(seed, 4, i, 1) * 0.25;
+        pos = (
+            x: head.x + cos(theta) * 0.42,
+            y: head.y + 0.18,
+            z: head.z + sin(theta) * 0.42,
+        );
+        place(model: base_stamen, on: radial_frame(pos, theta, tilt, s))
+    };
+
+    combine([
+        pad,
+        stem,
+        inner_ring,
+        mid_ring,
+        outer_ring,
+        pod,
+        combine(stamens),
+    ])
+}
