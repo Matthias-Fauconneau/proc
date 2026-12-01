@@ -1,0 +1,254 @@
+// Procedural Serpentine Snake
+// Demonstrates a world-up-stabilized Frenet frame along a 3D S-curve spline,
+// sculpted body-to-head anatomical profile, dorsal diamond patterning,
+// ventral belly scutes, eyes, and a forked tongue.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn bump(x: float, center: float, width: float) -> float {
+    d = (x - center) / width;
+    exp(-d * d)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+// Build a twist-free anatomical frame using world +Y as dorsal reference
+fn upright_frame(curve: Spline, t: float) -> Frame {
+    f = eval_frame(curve, t);
+    world_up = (x: 0.0, y: 1.0, z: 0.0);
+    side = norm3(cross3(f.tangent, world_up));
+    up = norm3(cross3(side, f.tangent));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: side,
+        binormal: up,
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    )
+}
+
+// --- Serpentine Spine Spline (Tail -> S-Curve -> Raised Head) ---
+fn build_spine(seed: int) -> Spline {
+    w1 = (rand(seed, 1, 0, 0) - 0.5) * 0.4;
+    w2 = (rand(seed, 2, 0, 0) - 0.5) * 0.4;
+    spline([
+        (x: -1.6 + w1, y: 0.05, z: -4.2),
+        (x: -2.4,      y: 0.14, z: -2.8),
+        (x: -0.4,      y: 0.28, z: -1.6),
+        (x:  1.9 + w2, y: 0.36, z: -0.2),
+        (x:  0.6,      y: 0.38, z:  1.4),
+        (x: -1.3,      y: 0.35, z:  2.7),
+        (x: -0.2,      y: 0.55, z:  3.9),
+        (x:  0.4,      y: 1.35, z:  4.6),
+        (x:  0.45,     y: 1.65, z:  5.3),
+    ])
+}
+
+// --- Sculpted Body & Head Mesh ---
+fn snake_body(curve: Spline, seed: int) -> Surface {
+    gridmesh(res_u: 220, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        f = upright_frame(curve, u);
+        theta = v * 2.0 * pi;
+        ct = cos(theta);
+        st = sin(theta);
+
+        // Body radius envelope: pointed tail -> thick midbody -> slender neck
+        tail_taper = smoothstep(0.0, 0.22, u);
+        mid_swell = 0.20 + 0.22 * sin(clamp(u / 0.88, 0.0, 1.0) * pi);
+        neck_pinch = 1.0 - 0.32 * bump(u, 0.86, 0.055);
+        body_r = tail_taper * mid_swell * neck_pinch;
+
+        // Head sculpting (u in [0.87, 1.0]) with rounded snout
+        head_jaw = 0.22 * bump(u, 0.915, 0.032);
+        snout_u = clamp((u - 0.915) / 0.085, 0.0, 1.0);
+        snout_taper = sqrt(max_f(0.0, 1.0 - snout_u * snout_u));
+        rx = (body_r + head_jaw) * (0.28 + 0.72 * (1.0 - 0.55 * snout_u)) * snout_taper;
+        ry = (body_r * 0.88 + head_jaw * 0.45) * (0.30 + 0.70 * (1.0 - 0.65 * snout_u)) * snout_taper;
+
+        // Flatten ventral belly slightly for realistic ground contact
+        belly_flat = if st < 0.0 { 0.72 } else { 1.0 };
+        // Subtle dorsal spine ridge along top (st > 0.6)
+        spine_ridge = 1.0 + 0.08 * smoothstep(0.5, 1.0, st) * smoothstep(0.05, 0.25, u) * smoothstep(0.95, 0.85, u);
+
+        // Subtle diamond scale micro-relief
+        scale_wave = sin(u * 260.0 + ct * 8.0) * sin(u * 260.0 - ct * 8.0);
+        scale_bump = 1.0 + 0.015 * scale_wave * smoothstep(0.02, 0.1, u) * smoothstep(0.98, 0.90, u);
+
+        local_x = ct * rx * scale_bump;
+        local_y = st * ry * belly_flat * spine_ridge * scale_bump;
+
+        pos = add3(
+            f.position,
+            add3(scale3(f.normal, local_x), scale3(f.binormal, local_y)),
+        );
+
+        // --- Coloration: Emerald-Olive Dorsal Saddles + Cream Belly Scutes ---
+        // Dorsal diamond/chevron pattern
+        saddle_phase = sin(u * 78.0 + abs(ct) * 2.2);
+        saddle_mask = smoothstep(0.05, 0.35, saddle_phase) * smoothstep(-0.1, 0.35, st);
+        border_mask = smoothstep(0.0, 0.15, saddle_phase) * (1.0 - smoothstep(0.15, 0.35, saddle_phase)) * smoothstep(-0.1, 0.35, st);
+
+        // Base moss-emerald -> bronze saddle -> dark charcoal border
+        dorsal_r = lerp(0.20, 0.48, saddle_mask);
+        dorsal_g = lerp(0.38, 0.36, saddle_mask);
+        dorsal_b = lerp(0.16, 0.14, saddle_mask);
+
+        dorsal_r = lerp(dorsal_r, 0.07, border_mask * 0.85);
+        dorsal_g = lerp(dorsal_g, 0.09, border_mask * 0.85);
+        dorsal_b = lerp(dorsal_b, 0.06, border_mask * 0.85);
+
+        // Belly scute banding
+        ventral_mask = smoothstep(-0.15, -0.50, st);
+        scute_band = 0.92 + 0.08 * sin(u * 220.0);
+        belly_r = 0.84 * scute_band;
+        belly_g = 0.80 * scute_band;
+        belly_b = 0.64 * scute_band;
+
+        // Subtle head darkening on crown
+        head_dark = smoothstep(0.88, 0.96, u) * smoothstep(0.1, 0.7, st) * 0.25;
+
+        col_r = lerp(dorsal_r, belly_r, ventral_mask) * (1.0 - head_dark);
+        col_g = lerp(dorsal_g, belly_g, ventral_mask) * (1.0 - head_dark * 0.8);
+        col_b = lerp(dorsal_b, belly_b, ventral_mask) * (1.0 - head_dark);
+
+        (
+            position: pos,
+            color: (r: col_r, g: col_g, b: col_b),
+        )
+    })
+}
+
+// --- Sphere Primitive for Eyes ---
+fn eye_sphere(radius: float) -> Surface {
+    gridmesh(res_u: 14, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * pi;
+        theta = v * 2.0 * pi;
+        sin_p = sin(phi);
+        x = radius * sin_p * cos(theta);
+        y = radius * cos(phi);
+        z = radius * sin_p * sin(theta);
+
+        // Vertical slit pupil facing outward (+X / +Y local)
+        pupil = smoothstep(0.22, 0.10, abs(z)) * smoothstep(0.3, 0.8, sin_p);
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(0.92, 0.04, pupil),
+                g: lerp(0.68, 0.04, pupil),
+                b: lerp(0.12, 0.04, pupil),
+            ),
+        )
+    })
+}
+
+// --- Forked Crimson Tongue ---
+fn tongue_prong(side: float) -> Surface {
+    curve = spline([
+        (x: 0.0,         y: 0.0,  z: 0.0),
+        (x: 0.0,         y: 0.25, z: -0.02),
+        (x: side * 0.05, y: 0.46, z: -0.04),
+        (x: side * 0.13, y: 0.62, z: -0.01),
+    ]);
+    gridmesh(res_u: 16, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = 0.022 * (1.0 - 0.85 * u);
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+        (
+            position: add3(f.position, offset),
+            color: (
+                r: lerp(0.75, 0.92, u),
+                g: lerp(0.10, 0.18, u),
+                b: lerp(0.18, 0.26, u),
+            ),
+        )
+    })
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    curve = build_spine(seed);
+    body = snake_body(curve, seed);
+
+    // Place golden slit-pupil eyes on left and right brow of the head
+    head_f = upright_frame(curve, 0.935);
+    eye = eye_sphere(radius: 0.068);
+
+    eye_l = place(model: eye, on: (
+        position: add3(
+            head_f.position,
+            add3(scale3(head_f.normal, -0.22), scale3(head_f.binormal, 0.08)),
+        ),
+        tangent: head_f.tangent,
+        normal: head_f.normal,
+        binormal: head_f.binormal,
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ));
+
+    eye_r = place(model: eye, on: (
+        position: add3(
+            head_f.position,
+            add3(scale3(head_f.normal, 0.22), scale3(head_f.binormal, 0.08)),
+        ),
+        tangent: head_f.tangent,
+        normal: head_f.normal,
+        binormal: head_f.binormal,
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ));
+
+    // Place forked tongue emerging from snout tip
+    snout_f = upright_frame(curve, 0.992);
+    tongue_f = (
+        position: add3(snout_f.position, scale3(snout_f.binormal, -0.02)),
+        tangent: snout_f.tangent,
+        normal: snout_f.normal,
+        binormal: snout_f.binormal,
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    );
+    tongue_l = place(model: tongue_prong(side: -1.0), on: tongue_f);
+    tongue_r = place(model: tongue_prong(side: 1.0), on: tongue_f);
+
+    combine([body, eye_l, eye_r, tongue_l, tongue_r])
+}

@@ -2,4 +2,5 @@
 Cargo.lock
 *.glb
 *.png
-*.ulam[0-9]
+*.jpg
+*.webp

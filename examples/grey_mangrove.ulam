@@ -1,0 +1,366 @@
+// Procedural Grey Mangrove (Avicennia marina)
+// Modeled after examples/grey_mangrove.jpg:
+// - Smooth pale-grey trunk with flaring buttress roots
+// - Dense, rounded dome canopy via recursive multi-level branching
+// - Dense field of 150 pneumatophore pencil roots + scattered fallen leaves
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn frame_at(pos: Vec3, tan: Vec3, norm: Vec3, scl: float) -> Frame {
+    t = norm3(tan);
+    b = norm3(cross3(t, norm));
+    n = norm3(cross3(b, t));
+    (
+        position: pos,
+        tangent: t,
+        normal: n,
+        binormal: b,
+        scale: (x: scl, y: scl, z: scl),
+    )
+}
+
+fn twist_frame(f: Frame, angle: float) -> Frame {
+    c = cos(angle);
+    s = sin(angle);
+    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
+    new_b = norm3(cross3(f.tangent, new_n));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: new_n,
+        binormal: new_b,
+        scale: f.scale,
+    )
+}
+
+fn rotate_x(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: c, z: sn);
+    n = (x: 1.0, y: 0.0, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_y(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: 1.0, z: 0.0);
+    n = (x: c, y: 0.0, z: -sn);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_z(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    n = (x: c, y: sn, z: 0.0);
+    t = (x: -sn, y: c, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+// --- Smooth Pale-Grey Bark Tube ---
+fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        flare = 1.0 + 0.14 * (1.0 - u) * (1.0 - u);
+        radius = lerp(r0, r1, u) * flare;
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+
+        tone = lerp(0.64, 0.72, u);
+        (
+            position: add3(f.position, offset),
+            color: (r: tone * 0.98, g: tone * 0.98, b: tone * 0.95),
+        )
+    })
+}
+
+// --- Elliptical Mangrove Leaf (sage-olive with pale midrib) ---
+fn mangrove_leaf(length: float, half_width: float) -> Surface {
+    gridmesh(res_u: 14, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        s = (v - 0.5) * 2.0;
+        width_profile = sin(u * pi) * (0.85 + 0.25 * u);
+        x = s * half_width * width_profile;
+        y = u * length;
+
+        rib = (1.0 - u) * exp(-20.0 * s * s);
+        cup = (s * s) * 0.08 * width_profile;
+        arch = -0.10 * u * u * length;
+        z = arch + rib * 0.02 + cup;
+
+        // Silvery-sage olive-green tone matching Avicennia marina
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: 0.26 + rib * 0.22 + u * 0.05,
+                g: 0.42 + rib * 0.18 + (1.0 - abs(s)) * 0.05,
+                b: 0.24 + rib * 0.14,
+            ),
+        )
+    })
+}
+
+fn leaf_pair(leaf: Surface, seed: int, depth: int, id: int, pitch: float) -> Surface {
+    j0 = (rand(seed, depth, id, 1) - 0.5) * 0.28;
+    j1 = (rand(seed, depth, id, 2) - 0.5) * 0.28;
+    j2 = (rand(seed, depth, id, 3) - 0.5) * 0.28;
+    j3 = (rand(seed, depth, id, 4) - 0.5) * 0.28;
+    combine([
+        leaf |> rotate_x(pitch + j0) |> rotate_y(j1),
+        leaf |> rotate_x(pitch + j2) |> rotate_y(j3) |> rotate_z(pi),
+    ])
+}
+
+fn terminal_cluster(leaf: Surface, seed: int, depth: int, id: int) -> Surface {
+    tiers = range(0, 4) |>> fn(i: int) -> Surface {
+        s = i / 3.0;
+        y_off = i * 0.14;
+        ang = i * (pi * 0.5) + (rand(seed, depth * 10 + i, id, 5) - 0.5) * 0.4;
+        scl = (1.0 - s * 0.22) * (0.9 + rand(seed, depth * 10 + i, id, 6) * 0.25);
+        t = (x: 0.0, y: 1.0, z: 0.0);
+        n = (x: cos(ang), y: 0.0, z: -sin(ang));
+        f = (
+            position: (x: 0.0, y: y_off, z: 0.0),
+            tangent: t,
+            normal: n,
+            binormal: cross3(t, n),
+            scale: (x: scl, y: scl, z: scl),
+        );
+        pair = leaf_pair(leaf, seed, depth, id * 7 + i, pitch: 0.52 + s * 0.25);
+        place(model: pair, on: f)
+    };
+    combine(tiers)
+}
+
+// --- Recursive Spreading Canopy Branching ---
+fn build_branch(
+    seed: int,
+    depth: int,
+    id: int,
+    length: float,
+    r0: float,
+    r1: float,
+    leaf: Surface
+) -> Surface {
+    if depth <= 0 {
+        terminal_cluster(leaf, seed, depth, id)
+    } else {
+        bx = (rand(seed, depth, id, 10) - 0.5) * length * 0.45;
+        bz = (rand(seed, depth, id, 11) - 0.5) * length * 0.45;
+        sag = (rand(seed, depth, id, 12) - 0.5) * length * 0.15;
+
+        c = spline([
+            (x: 0.0, y: 0.0, z: 0.0),
+            (x: bx * 0.4, y: length * 0.36, z: bz * 0.35 + sag),
+            (x: bx * 0.8, y: length * 0.72, z: bz * 0.80 - sag),
+            (x: bx, y: length, z: bz),
+        ]);
+
+        v_res = if depth >= 3 { 14 } else if depth == 2 { 10 } else { 8 };
+        wood = bark_tube(curve: c, r0: r0, r1: r1, res_u: 10, res_v: v_res);
+
+        apex = eval_frame(c, 0.96);
+        forks = if depth >= 2 { 3 } else { 2 };
+        c_r0 = r1 * (if forks == 3 { 0.62 } else { 0.72 });
+        c_r1 = c_r0 * 0.48;
+        c_len = length * (if depth >= 3 { 0.72 } else { 0.66 });
+
+        children = range(0, forks) |>> fn(k: int) -> Surface {
+            az = k * (2.0 * pi / forks) + (rand(seed, depth, id * 5 + k, 13) - 0.5) * 0.55;
+            pitch = (0.72 + (rand(seed, depth, id * 5 + k, 14) - 0.5) * 0.25);
+            len_j = c_len * (0.88 + rand(seed, depth, id * 5 + k, 15) * 0.24);
+            cf = twist_frame(apex, az);
+
+            sub = build_branch(seed, depth: depth - 1, id: id * 5 + k, length: len_j, r0: c_r0, r1: c_r1, leaf: leaf);
+            sub |> rotate_x(pitch) |> place(on: cf)
+        };
+
+        mid_leaves = if depth <= 2 {
+            fm = eval_frame(c, 0.55);
+            pair = leaf_pair(leaf, seed, depth, id + 99, pitch: 0.62);
+            place(model: pair, on: fm)
+        } else {
+            combine([])
+        };
+
+        combine([wood, combine(children), mid_leaves])
+    }
+}
+
+// --- Flaring Buttress Roots ---
+fn buttress_roots(seed: int, count: int) -> Surface {
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        ang = (i / (count * 1.0)) * 2.0 * pi + (rand(seed, i, 20, 0) - 0.5) * 0.35;
+        reach = 0.95 + rand(seed, i, 21, 0) * 0.45;
+        c = spline([
+            (x: cos(ang) * 0.14, y: 0.72, z: sin(ang) * 0.14),
+            (x: cos(ang) * reach * 0.48, y: 0.28, z: sin(ang) * reach * 0.48),
+            (x: cos(ang) * reach, y: 0.0, z: sin(ang) * reach),
+        ]);
+        bark_tube(curve: c, r0: 0.11, r1: 0.025, res_u: 10, res_v: 8)
+    };
+    combine(roots)
+}
+
+// --- Dense Field of Pneumatophores (Pencil Roots) ---
+fn pneumatophores(seed: int, count: int) -> Surface {
+    golden_angle = 2.39996323;
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        // Denser near trunk, thinning out radially to r ~ 4.4
+        frac = (i + 0.5) / (count * 1.0);
+        r_dist = 0.45 + 3.95 * (frac * 0.65 + frac * frac * 0.35);
+        ang = i * golden_angle + (rand(seed, i, 30, 0) - 0.5) * 0.4;
+
+        bx = cos(ang) * r_dist + (rand(seed, i, 31, 0) - 0.5) * 0.25;
+        bz = sin(ang) * r_dist + (rand(seed, i, 32, 0) - 0.5) * 0.25;
+        h = 0.42 + rand(seed, i, 33, 0) * 0.62 * (1.0 - 0.25 * frac);
+        lean_x = (rand(seed, i, 34, 0) - 0.5) * 0.09;
+        lean_z = (rand(seed, i, 35, 0) - 0.5) * 0.09;
+
+        c = spline([
+            (x: bx, y: 0.0, z: bz),
+            (x: bx + lean_x * 0.5, y: h * 0.5, z: bz + lean_z * 0.5),
+            (x: bx + lean_x, y: h, z: bz + lean_z),
+        ]);
+
+        gridmesh(res_u: 7, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+            f = eval_frame(c, u);
+            theta = v * 2.0 * pi;
+            tip = smoothstep(1.0, 0.85, u);
+            rad = lerp(0.036, 0.015, u) * tip;
+            offset = add3(
+                scale3(f.normal, cos(theta) * rad),
+                scale3(f.binormal, sin(theta) * rad),
+            );
+            (
+                position: add3(f.position, offset),
+                color: (
+                    r: lerp(0.36, 0.56, u),
+                    g: lerp(0.31, 0.49, u),
+                    b: lerp(0.24, 0.39, u),
+                ),
+            )
+        })
+    };
+    combine(roots)
+}
+
+// --- Fallen Leaves Scattered Among Roots ---
+fn fallen_leaves(leaf: Surface, seed: int, count: int) -> Surface {
+    golden_angle = 2.39996323;
+    items = range(0, count) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / (count * 1.0);
+        r_dist = 0.6 + 3.2 * sqrt(frac);
+        ang = i * golden_angle + rand(seed, i, 40, 0) * 1.2;
+        yaw = rand(seed, i, 41, 0) * 2.0 * pi;
+        scl = 0.75 + rand(seed, i, 42, 0) * 0.35;
+
+        pos = (x: cos(ang) * r_dist, y: 0.02, z: sin(ang) * r_dist);
+        f = (
+            position: pos,
+            tangent: (x: cos(yaw), y: 0.05, z: sin(yaw)),
+            normal: (x: -sin(yaw), y: 0.0, z: cos(yaw)),
+            binormal: (x: 0.0, y: 1.0, z: 0.0),
+            scale: (x: scl, y: scl, z: scl),
+        );
+        place(model: leaf, on: f)
+    };
+    combine(items)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    leaf = mangrove_leaf(length: 0.42, half_width: 0.14);
+
+    // Lower trunk
+    trunk_curve = spline([
+        (x: 0.0, y: 0.0, z: 0.0),
+        (x: 0.04, y: 0.55, z: -0.02),
+        (x: -0.02, y: 1.15, z: 0.03),
+        (x: 0.0, y: 1.65, z: 0.0),
+    ]);
+    trunk = bark_tube(curve: trunk_curve, r0: 0.24, r1: 0.15, res_u: 14, res_v: 14);
+    trunk_top = eval_frame(trunk_curve, 0.98);
+
+    // 4 primary limbs branching from top of trunk into recursive dome canopy
+    primary_limbs = range(0, 4) |>> fn(i: int) -> Surface {
+        az = i * (2.0 * pi / 4.0) + (rand(seed, i, 50, 0) - 0.5) * 0.4;
+        pitch = 0.42 + rand(seed, i, 51, 0) * 0.25;
+        lf = twist_frame(trunk_top, az);
+        branch = build_branch(seed, depth: 3, id: i + 1, length: 1.25, r0: 0.12, r1: 0.065, leaf: leaf);
+        branch |> rotate_x(pitch) |> place(on: lf)
+    };
+
+    // Plus a central crown leader for a full rounded dome
+    crown_leader = build_branch(seed, depth: 3, id: 10, length: 1.35, r0: 0.12, r1: 0.06, leaf: leaf)
+        |> place(on: trunk_top);
+
+    combine([
+        trunk,
+        buttress_roots(seed: seed, count: 5),
+        pneumatophores(seed: seed, count: 150),
+        fallen_leaves(leaf: leaf, seed: seed, count: 32),
+        combine(primary_limbs),
+        crown_leader,
+    ])
+}

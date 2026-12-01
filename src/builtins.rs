@@ -234,11 +234,7 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 		Rc::<Surface>::expected_type(),
 		|_, args: &mut Args| {
 			let combined = Surface::combine(args.get::<Vec<Rc<Surface>>>("surfaces")?.iter().map(|v| v.as_ref()));
-			println!(
-				"Combined sub-meshes into {} vertices, {} triangles",
-				combined.positions.len(),
-				combined.indices.len()
-			);
+			//println!("Combined sub-meshes into {} vertices, {} triangles", combined.positions.len(), combined.indices.len());
 			Ok(Value::Surface(Rc::new(combined)))
 		},
 	);
