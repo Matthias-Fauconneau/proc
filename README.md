@@ -106,7 +106,7 @@ cargo run examples/grey_mangrove.ul -o mangrove.glb
 
 For syntax guidelines, strict typing invariants, canonical generator patterns (`gridmesh`), and prompting rules tailored for code-generation models, see the authoring reference:
 
-* [`ai_authoring_guide.md`](./ai_authoring_guide.md)
+* [`ai_authoring_guide.md`](docs/ai_authoring_guide.md)
 
 ---
 
