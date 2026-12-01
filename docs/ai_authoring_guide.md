@@ -224,7 +224,7 @@ If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the
 
 ### GLB Output Conventions
 
-- **Format:** glTF 2.0 binary (`.glb`) containing `POSITION`, `COLOR_0`, and triangle `indices`.
+- **Format:** glTF 2.0 binary (`.glb`) containing `POSITION`, smooth area-weighted `NORMAL`, `COLOR_0`, and triangle `indices`.
 - **Vertex colors (Linear RGB):** Driven directly by the `color: (r, g, b)` field of the `Vertex` records returned to `gridmesh` and written raw as `VEC3` `f32` into `COLOR_0`. Per the glTF 2.0 specification, `COLOR_0` is **linear RGB**, not sRGB — so mid-tones around `0.5` appear much brighter (`~0.73` in sRGB) than sRGB hex/0–255 values. For rich darks and saturated tones, use lower linear values (e.g. `0.02–0.08` for deep browns/blacks, `0.15–0.45` for saturated mid-tones) or convert sRGB components via `c * c` (approximate gamma `2.0`).
 - **Material:** Single PBR material with `doubleSided: true`, `roughnessFactor: 0.6`, `metallicFactor: 0.0`. Open thin surfaces (leaves, ribbons, petals, fins) render cleanly from both sides.
 

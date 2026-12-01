@@ -56,7 +56,42 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     }
 
     // -------------------------------------------------------------
-    // 2. Build Binary Buffer (indices, positions, optional colors)
+    // 1b. Compute smooth area-weighted vertex normals
+    // -------------------------------------------------------------
+    let mut normals = vec![[0.0f32; 3]; mesh.positions.len()];
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 < mesh.positions.len() && i1 < mesh.positions.len() && i2 < mesh.positions.len() {
+            let p0 = mesh.positions[i0];
+            let p1 = mesh.positions[i1];
+            let p2 = mesh.positions[i2];
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let fn_vec = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            for idx in [i0, i1, i2] {
+                normals[idx][0] += fn_vec[0];
+                normals[idx][1] += fn_vec[1];
+                normals[idx][2] += fn_vec[2];
+            }
+        }
+    }
+    for n in &mut normals {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len > 1e-8 {
+            n[0] /= len;
+            n[1] /= len;
+            n[2] /= len;
+        } else {
+            *n = [0.0, 1.0, 0.0];
+        }
+    }
+
+    // -------------------------------------------------------------
+    // 2. Build Binary Buffer (indices, positions, normals, optional colors)
     // -------------------------------------------------------------
     let mut bin_data = Vec::new();
 
@@ -76,7 +111,16 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
     }
     let positions_length = bin_data.len() - positions_offset;
 
-    // BufferView 2: Vertex Colors (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
+    // BufferView 2: Normals (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
+    let normals_offset = bin_data.len();
+    for n in &normals {
+        bin_data.extend_from_slice(&n[0].to_le_bytes());
+        bin_data.extend_from_slice(&n[1].to_le_bytes());
+        bin_data.extend_from_slice(&n[2].to_le_bytes());
+    }
+    let normals_length = bin_data.len() - normals_offset;
+
+    // BufferView 3: Vertex Colors (FLOAT = 4 bytes * 3 = 12 bytes per vertex)
     let colors_offset = bin_data.len();
     if has_colors {
         for c in &mesh.colors {
@@ -100,9 +144,9 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
         if has_colors {
             (
                 "[1.0,1.0,1.0,1.0]",
-                r#"{"POSITION":1,"COLOR_0":2}"#,
+                r#"{"POSITION":1,"NORMAL":2,"COLOR_0":3}"#,
                 format!(
-                    r#",{{"bufferView":2,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
+                    r#",{{"bufferView":3,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}"#,
                     mesh.colors.len()
                 ),
                 format!(
@@ -113,22 +157,24 @@ pub fn export_glb<P: AsRef<Path>>(path: P, mesh: &MeshData) -> io::Result<()> {
         } else {
             (
                 "[0.3,0.7,0.3,1.0]",
-                r#"{"POSITION":1}"#,
+                r#"{"POSITION":1,"NORMAL":2}"#,
                 String::new(),
                 String::new(),
             )
         };
 
     let json_text = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"DefaultDoubleSided","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":0.6,"metallicFactor":0.0}}}}],"meshes":[{{"primitives":[{{"attributes":{},"indices":0,"material":0,"mode":4}}]}}],"accessors":[{{"bufferView":0,"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}},{{"bufferView":1,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}}{extra_acc}],"bufferViews":[{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}{extra_bv}],"buffers":[{{"byteLength":{}}}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"ucad-engine"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"DefaultDoubleSided","doubleSided":true,"pbrMetallicRoughness":{{"baseColorFactor":{},"roughnessFactor":0.6,"metallicFactor":0.0}}}}],"meshes":[{{"primitives":[{{"attributes":{},"indices":0,"material":0,"mode":4}}]}}],"accessors":[{{"bufferView":0,"byteOffset":0,"componentType":5125,"count":{},"type":"SCALAR"}},{{"bufferView":1,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},{{"bufferView":2,"byteOffset":0,"componentType":5126,"count":{},"type":"VEC3"}}{extra_acc}],"bufferViews":[{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}},{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34962}}{extra_bv}],"buffers":[{{"byteLength":{}}}]}}"#,
         base_color_factor,
         attributes_json,
         mesh.indices.len(),
         mesh.positions.len(),
         min[0], min[1], min[2],
         max[0], max[1], max[2],
+        normals.len(),
         indices_offset, indices_length,
         positions_offset, positions_length,
+        normals_offset, normals_length,
         total_bin_len,
         extra_acc = extra_accessor_json,
         extra_bv = extra_buffer_view_json,
@@ -193,21 +239,25 @@ mod tests {
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         assert_eq!(&bytes[16..20], b"JSON");
         let json_str = std::str::from_utf8(&bytes[20..20 + json_len]).unwrap().trim();
-        assert!(json_str.contains(r#""COLOR_0":2"#));
+        assert!(json_str.contains(r#""NORMAL":2"#));
+        assert!(json_str.contains(r#""COLOR_0":3"#));
         assert!(json_str.contains(r#""baseColorFactor":[1.0,1.0,1.0,1.0]"#));
 
         let bin_header_off = 20 + json_len;
         let bin_len = u32::from_le_bytes(bytes[bin_header_off..bin_header_off + 4].try_into().unwrap()) as usize;
         assert_eq!(&bytes[bin_header_off + 4..bin_header_off + 8], b"BIN\0");
-        // 3 indices * 4 + 3 positions * 12 + 3 colors * 12 = 12 + 36 + 36 = 84 bytes
-        assert_eq!(bin_len, 84);
+        // 3 indices * 4 + 3 positions * 12 + 3 normals * 12 + 3 colors * 12 = 12 + 36 + 36 + 36 = 120 bytes
+        assert_eq!(bin_len, 120);
         assert_eq!(bin_header_off + 8 + bin_len, bytes.len());
 
         let bin_slice = &bytes[bin_header_off + 8..];
-        // First color starts at offset 48 (12 + 36)
-        let r0 = f32::from_le_bytes(bin_slice[48..52].try_into().unwrap());
-        let g1 = f32::from_le_bytes(bin_slice[64..68].try_into().unwrap());
-        let b2 = f32::from_le_bytes(bin_slice[80..84].try_into().unwrap());
+        // First normal starts at offset 48 (12 + 36): Z = +1.0
+        let nz0 = f32::from_le_bytes(bin_slice[56..60].try_into().unwrap());
+        assert!((nz0 - 1.0).abs() < 1e-6);
+        // First color starts at offset 84 (12 + 36 + 36)
+        let r0 = f32::from_le_bytes(bin_slice[84..88].try_into().unwrap());
+        let g1 = f32::from_le_bytes(bin_slice[100..104].try_into().unwrap());
+        let b2 = f32::from_le_bytes(bin_slice[116..120].try_into().unwrap());
         assert_eq!(r0, 1.0);
         assert_eq!(g1, 1.0);
         assert_eq!(b2, 1.0);
@@ -225,6 +275,7 @@ mod tests {
         let bytes2 = fs::read(&no_color_path).unwrap();
         let json_len2 = u32::from_le_bytes(bytes2[12..16].try_into().unwrap()) as usize;
         let json_str2 = std::str::from_utf8(&bytes2[20..20 + json_len2]).unwrap().trim();
+        assert!(json_str2.contains(r#""NORMAL":2"#));
         assert!(!json_str2.contains("COLOR_0"));
         assert!(json_str2.contains(r#""baseColorFactor":[0.3,0.7,0.3,1.0]"#));
 

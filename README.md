@@ -14,7 +14,7 @@ Built with [Chumsky](https://github.com/zesterer/chumsky) parser combinators and
 ## Features
 
 - **Pure Structural Record Typing:** Transparent type aliases (`type Vec3 = ( x: float, y: float, z: float )`) with zero runtime overhead and canonical alphabetical key resolution. No nominal struct boilerplate.
-- **Direct Binary GLB Emission:** Compiles parametric surfaces directly into binary glTF 2.0 assets with double-sided PBR materials and vertex attributes (`POSITION`, `COLOR_0`).
+- **Direct Binary GLB Emission:** Compiles parametric surfaces directly into binary glTF 2.0 assets with double-sided PBR materials and vertex attributes (`POSITION`, `NORMAL`, `COLOR_0`).
 - **Deterministic Procedural Math:** Stateless spatial hashing (`rand(seed: int, x: int, y: int, z: int) -> float`) ensures exact byte-level mesh reproducibility across platforms.
 - **Strict Lexical Scoping:** Cactus stack environment with zero-allocation child frames (`enter_scope()`) preventing variable leaks between sweeps, loops, and pipeline stages.
 - **Rich Multi-Span Diagnostics:** Ariadne-powered error reporting with dual spans, Levenshtein typo candidate suggestions, and cycle tracing for recursive type aliases.
