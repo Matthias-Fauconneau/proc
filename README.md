@@ -112,7 +112,14 @@ cd ulam
 cargo run --release -- examples/triptych.ulam examples/triptych.glb
 ```
 
-If `output.glb` is omitted, the compiler outputs `<input>.glb` next to the source file.
+You can also pass multiple `.ulam` modules; they are concatenated in order before parsing (with diagnostics mapped back to each original file):
+
+```fish
+cargo run --release -- lib.ulam helpers.ulam scene.ulam [output.glb]
+cargo run --release -- -o output.glb lib.ulam scene.ulam
+```
+
+If `output.glb` (or `-o` / `--output`) is omitted, the compiler outputs `<last-input>.glb` next to the last input file.
 
 ## AI-Assisted Authoring
 

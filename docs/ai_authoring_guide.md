@@ -215,13 +215,14 @@ A script's entry point is `main` returning a `Surface`. Both forms are valid:
 
 ### CLI Usage
 
-Arguments are positional:
+Pass one or more `.ulam` module files followed by an optional `.glb` output path (or specify `-o <output.glb>` / `--output <output.glb>`):
 
 ```fish
-cargo run --release -- <input.ulam> [output.glb]
+cargo run --release -- <input.ulam>... [output.glb]
+cargo run --release -- -o <output.glb> <input.ulam>...
 ```
 
-If `[output.glb]` is omitted, the compiler writes to `<input>.glb` alongside the source file.
+Multiple input modules are concatenated in order before parsing, while diagnostics still report each original file name and line/column numbers. If no output path is specified, the compiler writes to `<last-input>.glb` alongside the last input file.
 
 ### GLB Output Conventions
 
