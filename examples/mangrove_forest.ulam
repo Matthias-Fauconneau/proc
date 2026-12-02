@@ -1,0 +1,452 @@
+// Procedural Intertidal Mangrove Forest
+// Features a winding tidal creek through sculpted mudbanks, shallow reflective water,
+// a grove of varied grey mangroves with arching prop roots, 260 pneumatophore pencil roots,
+// and sprouting mangrove propagules.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn ground_frame(px: float, py: float, pz: float, yaw: float, scl: float) -> Frame {
+    c = cos(yaw);
+    s = sin(yaw);
+    (
+        position: (x: px, y: py, z: pz),
+        tangent: (x: 0.0, y: 1.0, z: 0.0),
+        normal: (x: c, y: 0.0, z: s),
+        binormal: (x: -s, y: 0.0, z: c),
+        scale: (x: scl, y: scl, z: scl),
+    )
+}
+
+fn twist_frame(f: Frame, angle: float) -> Frame {
+    c = cos(angle);
+    s = sin(angle);
+    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
+    new_b = norm3(cross3(f.tangent, new_n));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: new_n,
+        binormal: new_b,
+        scale: f.scale,
+    )
+}
+
+fn rotate_x(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: c, z: sn);
+    n = (x: 1.0, y: 0.0, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_y(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: 1.0, z: 0.0);
+    n = (x: c, y: 0.0, z: -sn);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_z(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    n = (x: c, y: sn, z: 0.0);
+    t = (x: -sn, y: c, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+// --- Winding Tidal Creek & Mudbank Heightfield ---
+fn creek_center_z(x: float) -> float = 2.2 * sin(x * 0.24 + 0.3);
+
+fn mudbank_height(x: float, z: float) -> float {
+    dz = abs(z - creek_center_z(x));
+    bank = smoothstep(1.2, 3.8, dz);
+    undulation = 0.18 * sin(x * 0.35 + 0.7) * cos(z * 0.32 - 0.4);
+    lerp(-0.42, 0.38, bank) + undulation * bank
+}
+
+fn tidal_mudbank(seed: int, radius: float) -> Surface {
+    gridmesh(res_u: 52, res_v: 52, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        x = dx * radius;
+        z = dz * radius;
+        r = sqrt(dx * dx + dz * dz);
+        y = mudbank_height(x, z) - 0.25 * smoothstep(0.88, 1.0, r);
+
+        wet = smoothstep(0.25, -0.05, y);
+        cell = worley(seed + 1, x * 1.1, z * 1.1);
+        silt = 0.75 + 0.25 * cell.hash;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(0.16, 0.07, wet) * silt,
+                g: lerp(0.14, 0.07, wet) * silt,
+                b: lerp(0.10, 0.05, wet) * silt,
+            ),
+        )
+    }) |> material(roughness: 0.86, metallic: 0.0)
+}
+
+fn tidal_water(radius: float) -> Surface {
+    gridmesh(res_u: 32, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+        x = dx * radius * 0.97;
+        z = dz * radius * 0.97;
+        ripple = 0.015 * sin(x * 2.4 + z * 1.8) * cos(z * 2.1 - x * 1.4);
+        (
+            position: (x: x, y: -0.02 + ripple, z: z),
+            color: (r: 0.03, g: 0.14, b: 0.12),
+        )
+    }) |> material(roughness: 0.12, metallic: 0.05)
+}
+
+// --- Smooth Pale-Grey Bark Tube ---
+fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        flare = 1.0 + 0.12 * (1.0 - u) * (1.0 - u);
+        radius = lerp(r0, r1, u) * flare;
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+
+        tone = lerp(0.42, 0.54, u);
+        (
+            position: add3(f.position, offset),
+            color: (r: tone * 0.98, g: tone * 0.97, b: tone * 0.92),
+        )
+    }) |> material(roughness: 0.82, metallic: 0.0)
+}
+
+// --- Elliptical Mangrove Leaf ---
+fn mangrove_leaf(length: float, half_width: float) -> Surface {
+    gridmesh(res_u: 10, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        s = (v - 0.5) * 2.0;
+        width_profile = sin(u * pi) * (0.85 + 0.25 * u);
+        x = s * half_width * width_profile;
+        y = u * length;
+
+        rib = (1.0 - u) * exp(-20.0 * s * s);
+        cup = (s * s) * 0.07 * width_profile;
+        z = -0.08 * u * u * length + rib * 0.02 + cup;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: 0.10 + rib * 0.12 + u * 0.03,
+                g: 0.26 + rib * 0.14 + (1.0 - abs(s)) * 0.04,
+                b: 0.09 + rib * 0.06,
+            ),
+        )
+    }) |> material(roughness: 0.52, metallic: 0.0)
+}
+
+fn leaf_pair(leaf: Surface, seed: int, depth: int, id: int, pitch: float) -> Surface {
+    j0 = (rand(seed, depth, id, 1) - 0.5) * 0.28;
+    j1 = (rand(seed, depth, id, 2) - 0.5) * 0.28;
+    j2 = (rand(seed, depth, id, 3) - 0.5) * 0.28;
+    j3 = (rand(seed, depth, id, 4) - 0.5) * 0.28;
+    combine([
+        leaf |> rotate_x(pitch + j0) |> rotate_y(j1),
+        leaf |> rotate_x(pitch + j2) |> rotate_y(j3) |> rotate_z(pi),
+    ])
+}
+
+fn terminal_cluster(leaf: Surface, seed: int, depth: int, id: int) -> Surface {
+    tiers = range(0, 3) |>> fn(i: int) -> Surface {
+        s = i / 2.0;
+        y_off = i * 0.13;
+        ang = i * (pi * 0.55) + (rand(seed, depth * 10 + i, id, 5) - 0.5) * 0.4;
+        scl = (1.0 - s * 0.20) * (0.9 + rand(seed, depth * 10 + i, id, 6) * 0.25);
+        t = (x: 0.0, y: 1.0, z: 0.0);
+        n = (x: cos(ang), y: 0.0, z: -sin(ang));
+        f = (
+            position: (x: 0.0, y: y_off, z: 0.0),
+            tangent: t,
+            normal: n,
+            binormal: cross3(t, n),
+            scale: (x: scl, y: scl, z: scl),
+        );
+        pair = leaf_pair(leaf, seed, depth, id * 7 + i, pitch: 0.50 + s * 0.25);
+        place(model: pair, on: f)
+    };
+    combine(tiers)
+}
+
+fn build_branch(
+    seed: int,
+    depth: int,
+    id: int,
+    length: float,
+    r0: float,
+    r1: float,
+    leaf: Surface
+) -> Surface {
+    if depth <= 0 {
+        terminal_cluster(leaf, seed, depth, id)
+    } else {
+        bx = (rand(seed, depth, id, 10) - 0.5) * length * 0.45;
+        bz = (rand(seed, depth, id, 11) - 0.5) * length * 0.45;
+
+        c = spline([
+            (x: 0.0, y: 0.0, z: 0.0),
+            (x: bx * 0.45, y: length * 0.40, z: bz * 0.45),
+            (x: bx, y: length, z: bz),
+        ]);
+
+        v_res = if depth >= 2 { 10 } else { 7 };
+        wood = bark_tube(curve: c, r0: r0, r1: r1, res_u: 8, res_v: v_res);
+
+        apex = eval_frame(c, 0.96);
+        forks = if depth >= 2 { 3 } else { 2 };
+        c_r0 = r1 * (if forks == 3 { 0.62 } else { 0.72 });
+        c_r1 = c_r0 * 0.50;
+        c_len = length * 0.70;
+
+        children = range(0, forks) |>> fn(k: int) -> Surface {
+            az = k * (2.0 * pi / forks) + (rand(seed, depth, id * 5 + k, 13) - 0.5) * 0.55;
+            pitch = 0.68 + (rand(seed, depth, id * 5 + k, 14) - 0.5) * 0.25;
+            len_j = c_len * (0.88 + rand(seed, depth, id * 5 + k, 15) * 0.24);
+            cf = twist_frame(apex, az);
+
+            sub = build_branch(seed, depth: depth - 1, id: id * 5 + k, length: len_j, r0: c_r0, r1: c_r1, leaf: leaf);
+            sub |> rotate_x(pitch) |> place(on: cf)
+        };
+
+        mid_leaves = if depth == 1 {
+            fm = eval_frame(c, 0.55);
+            pair = leaf_pair(leaf, seed, depth, id + 99, pitch: 0.60);
+            place(model: pair, on: fm)
+        } else {
+            combine([])
+        };
+
+        combine([wood, combine(children), mid_leaves])
+    }
+}
+
+// --- Single Grey Mangrove Tree with Arching Prop Roots ---
+fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
+    t_seed = seed + tree_idx * 37;
+    lean_x = (rand(t_seed, 1, 0, 0) - 0.5) * 0.35;
+    lean_z = (rand(t_seed, 2, 0, 0) - 0.5) * 0.35;
+    h_trunk = 1.45 + rand(t_seed, 3, 0, 0) * 0.55;
+
+    trunk_c = spline([
+        (x: 0.0, y: -0.15, z: 0.0),
+        (x: lean_x * 0.4, y: h_trunk * 0.5, z: lean_z * 0.4),
+        (x: lean_x, y: h_trunk, z: lean_z),
+    ]);
+    trunk = bark_tube(curve: trunk_c, r0: 0.22, r1: 0.13, res_u: 10, res_v: 10);
+    trunk_top = eval_frame(trunk_c, 0.98);
+
+    // Arching prop/buttress roots
+    props = range(0, 5) |>> fn(i: int) -> Surface {
+        ang = (i / 5.0) * 2.0 * pi + (rand(t_seed, i, 10, 0) - 0.5) * 0.45;
+        reach = 0.85 + rand(t_seed, i, 11, 0) * 0.55;
+        attach_y = 0.45 + rand(t_seed, i, 12, 0) * 0.40;
+        rc = spline([
+            (x: cos(ang) * 0.12, y: attach_y, z: sin(ang) * 0.12),
+            (x: cos(ang) * reach * 0.58, y: attach_y * 0.45, z: sin(ang) * reach * 0.58),
+            (x: cos(ang) * reach, y: -0.25, z: sin(ang) * reach),
+        ]);
+        bark_tube(curve: rc, r0: 0.08, r1: 0.025, res_u: 8, res_v: 6)
+    };
+
+    // 4 spreading primary limbs + central leader
+    limbs = range(0, 4) |>> fn(i: int) -> Surface {
+        az = i * (2.0 * pi / 4.0) + (rand(t_seed, i, 20, 0) - 0.5) * 0.45;
+        pitch = 0.45 + rand(t_seed, i, 21, 0) * 0.25;
+        lf = twist_frame(trunk_top, az);
+        b = build_branch(t_seed, depth: 2, id: i + 1, length: 1.05, r0: 0.10, r1: 0.055, leaf: leaf);
+        b |> rotate_x(pitch) |> place(on: lf)
+    };
+
+    leader = build_branch(t_seed, depth: 2, id: 9, length: 1.15, r0: 0.10, r1: 0.05, leaf: leaf)
+        |> place(on: trunk_top);
+
+    combine([trunk, combine(props), combine(limbs), leader])
+}
+
+// --- Dense Pneumatophores Across Mudbanks & Shallows ---
+fn pneumatophore_field(seed: int, count: int, radius: float) -> Surface {
+    golden = 2.39996323;
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / (count * 1.0);
+        r_dist = 0.8 + (radius - 1.5) * sqrt(frac);
+        ang = i * golden + (rand(seed, i, 30, 0) - 0.5) * 0.4;
+        bx = cos(ang) * r_dist + (rand(seed, i, 31, 0) - 0.5) * 0.35;
+        bz = sin(ang) * r_dist + (rand(seed, i, 32, 0) - 0.5) * 0.35;
+        by = mudbank_height(bx, bz);
+
+        // Keep pencil roots on mudbanks and shallow water edges (y > -0.22)
+        if by < -0.22 {
+            combine([])
+        } else {
+            h = 0.35 + rand(seed, i, 33, 0) * 0.55;
+            lean_x = (rand(seed, i, 34, 0) - 0.5) * 0.08;
+            lean_z = (rand(seed, i, 35, 0) - 0.5) * 0.08;
+            c = spline([
+                (x: bx, y: by - 0.05, z: bz),
+                (x: bx + lean_x * 0.5, y: by + h * 0.5, z: bz + lean_z * 0.5),
+                (x: bx + lean_x, y: by + h, z: bz + lean_z),
+            ]);
+            gridmesh(res_u: 5, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+                f = eval_frame(c, u);
+                theta = v * 2.0 * pi;
+                rad = lerp(0.035, 0.014, u) * smoothstep(1.0, 0.85, u);
+                offset = add3(
+                    scale3(f.normal, cos(theta) * rad),
+                    scale3(f.binormal, sin(theta) * rad),
+                );
+                (
+                    position: add3(f.position, offset),
+                    color: (
+                        r: lerp(0.22, 0.42, u),
+                        g: lerp(0.19, 0.36, u),
+                        b: lerp(0.14, 0.28, u),
+                    ),
+                )
+            })
+        }
+    };
+    combine(roots) |> material(roughness: 0.80, metallic: 0.0)
+}
+
+// --- Sprouting Mangrove Propagules ---
+fn propagule_sprout() -> Surface {
+    gridmesh(res_u: 8, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = 0.032 * sin(clamp(u * 0.8 + 0.15, 0.0, 1.0) * pi) * smoothstep(1.0, 0.88, u);
+        (
+            position: (x: cos(theta) * r, y: u * 0.48, z: sin(theta) * r),
+            color: (
+                r: lerp(0.14, 0.10, u),
+                g: lerp(0.12, 0.28, u),
+                b: lerp(0.06, 0.07, u),
+            ),
+        )
+    }) |> material(roughness: 0.60, metallic: 0.0)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    radius = 12.5;
+    mud = tidal_mudbank(seed: seed, radius: radius);
+    water = tidal_water(radius: radius);
+    leaf = mangrove_leaf(length: 0.42, half_width: 0.14);
+
+    // Place 11 grey mangrove trees along both mudbanks
+    golden = 2.39996323;
+    grove = range(0, 14) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 14.0;
+        dist = 2.2 + 7.8 * sqrt(frac);
+        ang = i * golden + (rand(seed, i, 40, 0) - 0.5) * 0.4;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = mudbank_height(px, pz);
+
+        // Only place trees on mudbanks above water
+        if py < 0.05 {
+            combine([])
+        } else {
+            scl = 0.78 + rand(seed, i, 41, 0) * 0.48;
+            yaw = rand(seed, i, 42, 0) * 2.0 * pi;
+            tree = mangrove_tree(seed: seed, tree_idx: i, leaf: leaf);
+            place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+        }
+    };
+
+    // Sprouting propagules near the water's edge
+    sprout = propagule_sprout();
+    propagules = range(0, 24) |>> fn(i: int) -> Surface {
+        ang = i * golden + 0.9;
+        dist = 1.4 + rand(seed, i, 60, 0) * 8.5;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = mudbank_height(px, pz);
+        if py > -0.08 && py < 0.18 {
+            place(model: sprout, on: ground_frame(px, py - 0.03, pz, yaw: ang, scl: 0.9))
+        } else {
+            combine([])
+        }
+    };
+
+    combine([
+        mud,
+        water,
+        combine(grove),
+        pneumatophore_field(seed: seed, count: 260, radius: radius),
+        combine(propagules),
+    ])
+}
