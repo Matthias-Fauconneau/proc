@@ -1,0 +1,365 @@
+// Procedural Mixed Woodland Forest
+// Features an undulating mossy terrain with Worley leaf-litter texture,
+// tiered evergreen pines, branching broadleaf trees, mossy boulders, and mushrooms.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn ground_frame(px: float, py: float, pz: float, yaw: float, scl: float) -> Frame {
+    c = cos(yaw);
+    s = sin(yaw);
+    (
+        position: (x: px, y: py, z: pz),
+        tangent: (x: 0.0, y: 1.0, z: 0.0),
+        normal: (x: c, y: 0.0, z: s),
+        binormal: (x: -s, y: 0.0, z: c),
+        scale: (x: scl, y: scl, z: scl),
+    )
+}
+
+// --- Shared Terrain Heightfield ---
+fn terrain_height(x: float, z: float) -> float {
+    hill1 = 0.65 * sin(x * 0.28 + 0.4) * cos(z * 0.25 - 0.3);
+    hill2 = 0.28 * cos(x * 0.52 - z * 0.44);
+    mound = 0.40 * exp(-0.04 * (x * x + z * z));
+    hill1 + hill2 + mound
+}
+
+// --- Undulating Mossy Forest Floor ---
+fn forest_floor(seed: int, radius: float) -> Surface {
+    gridmesh(res_u: 48, res_v: 48, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        x = dx * radius;
+        z = dz * radius;
+        r = sqrt(dx * dx + dz * dz);
+        edge_drop = -0.35 * smoothstep(0.86, 1.0, r);
+        y = terrain_height(x, z) + edge_drop;
+
+        // Worley moss & leaf-litter patches (linear RGB)
+        patch = worley(seed + 1, x * 0.45, z * 0.45);
+        moss = smoothstep(0.25, 0.75, patch.hash);
+        detail = worley(seed + 2, x * 1.8, z * 1.8);
+        leaf_fleck = smoothstep(0.08, 0.22, detail.edge);
+
+        soil_r = lerp(0.06, 0.14, leaf_fleck);
+        soil_g = lerp(0.04, 0.09, leaf_fleck);
+        soil_b = lerp(0.02, 0.03, leaf_fleck);
+
+        moss_r = 0.05 + 0.04 * detail.hash;
+        moss_g = 0.16 + 0.08 * detail.hash;
+        moss_b = 0.03;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(soil_r, moss_r, moss),
+                g: lerp(soil_g, moss_g, moss),
+                b: lerp(soil_b, moss_b, moss),
+            ),
+        )
+    }) |> material(roughness: 0.90, metallic: 0.0)
+}
+
+// --- Tapered Bark Tube ---
+fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = lerp(r0, r1, u) * (1.0 + 0.12 * (1.0 - u) * (1.0 - u));
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+        shade = lerp(0.72, 1.0, smoothstep(0.0, 0.4, u));
+        (
+            position: add3(f.position, offset),
+            color: (r: col.r * shade, g: col.g * shade, b: col.b * shade),
+        )
+    }) |> material(roughness: 0.85, metallic: 0.0)
+}
+
+// --- Evergreen Pine Tree (Trunk + 5 Scalloped Bough Tiers) ---
+fn pine_bough_tier(radius: float, height: float, phase: float, tint: float) -> Surface {
+    gridmesh(res_u: 14, res_v: 28, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        // Scalloped 7-bough star silhouette
+        bough = 0.78 + 0.22 * cos(theta * 7.0 + phase);
+        needle = 1.0 + 0.08 * sin(theta * 21.0 + u * 8.0);
+        r = u * radius * bough * needle;
+        droop = -0.22 * u * u * radius;
+        y = (1.0 - u) * height + droop;
+
+        // Deep spruce-pine green (linear RGB), brighter on outer needle tips
+        tip = smoothstep(0.4, 1.0, u);
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: (
+                r: lerp(0.02, 0.06, tip) + tint * 0.02,
+                g: lerp(0.09, 0.22, tip) + tint * 0.04,
+                b: lerp(0.03, 0.06, tip),
+            ),
+        )
+    }) |> material(roughness: 0.78, metallic: 0.0)
+}
+
+fn pine_tree(seed: int, idx: int) -> Surface {
+    h_tot = 3.6 + rand(seed, idx, 1, 0) * 1.4;
+    lean_x = (rand(seed, idx, 2, 0) - 0.5) * 0.18;
+    lean_z = (rand(seed, idx, 3, 0) - 0.5) * 0.18;
+    tint = rand(seed, idx, 4, 0) - 0.5;
+
+    trunk_c = spline([
+        (x: 0.0, y: -0.1, z: 0.0),
+        (x: lean_x * 0.4, y: h_tot * 0.45, z: lean_z * 0.4),
+        (x: lean_x, y: h_tot * 0.92, z: lean_z),
+    ]);
+    trunk = bark_tube(
+        curve: trunk_c, r0: 0.18, r1: 0.03, res_u: 10, res_v: 10,
+        col: (r: 0.14, g: 0.08, b: 0.05),
+    );
+
+    tiers = range(0, 5) |>> fn(t_i: int) -> Surface {
+        frac = t_i / 4.0;
+        y_base = h_tot * lerp(0.24, 0.80, frac);
+        r_tier = lerp(1.15, 0.36, frac);
+        h_tier = lerp(1.05, 0.68, frac);
+        tier_mesh = pine_bough_tier(radius: r_tier, height: h_tier, phase: t_i * 0.9 + idx, tint: tint);
+        place(model: tier_mesh, on: ground_frame(lean_x * frac, y_base, lean_z * frac, yaw: 0.0, scl: 1.0))
+    };
+
+    combine([trunk, combine(tiers)])
+}
+
+// --- Broadleaf Tree (Forking Limbs + Organic Leafy Canopy Clusters) ---
+fn canopy_cluster(radius: float, hue: float) -> Surface {
+    gridmesh(res_u: 14, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * pi;
+        theta = v * 2.0 * pi;
+        sp = sin(phi);
+        cp = cos(phi);
+
+        // Lumpy organic leaf-cloud silhouette
+        lump = 1.0 + 0.16 * sin(theta * 3.0 + phi * 2.0) * cos(theta * 2.0 - phi * 3.0);
+        x = radius * sp * cos(theta) * lump;
+        y = radius * 0.78 * cp * lump;
+        z = radius * sp * sin(theta) * lump;
+
+        // Sunlit top vs shaded underside, shifted between emerald and warm olive-gold
+        sun = smoothstep(-0.4, 0.8, cp);
+        base_r = lerp(0.05, 0.24, hue);
+        base_g = lerp(0.18, 0.26, hue);
+        base_b = lerp(0.03, 0.04, hue);
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: base_r * lerp(0.45, 1.15, sun),
+                g: base_g * lerp(0.45, 1.15, sun),
+                b: base_b * lerp(0.45, 1.15, sun),
+            ),
+        )
+    }) |> material(roughness: 0.72, metallic: 0.0)
+}
+
+fn broadleaf_tree(seed: int, idx: int) -> Surface {
+    h_trunk = 1.6 + rand(seed, idx, 10, 0) * 0.5;
+    hue = rand(seed, idx, 11, 0);
+    is_birch = rand(seed, idx, 12, 0) > 0.55;
+    bark_col = if is_birch {
+        (r: 0.56, g: 0.54, b: 0.48)
+    } else {
+        (r: 0.16, g: 0.11, b: 0.07)
+    };
+
+    trunk_c = spline([
+        (x: 0.0, y: -0.1, z: 0.0),
+        (x: 0.06, y: h_trunk * 0.5, z: -0.04),
+        (x: -0.02, y: h_trunk, z: 0.02),
+    ]);
+    trunk = bark_tube(curve: trunk_c, r0: 0.19, r1: 0.11, res_u: 10, res_v: 10, col: bark_col);
+
+    // 4 spreading limbs topped with foliage clusters
+    limbs = range(0, 4) |>> fn(k: int) -> Surface {
+        ang = (k / 4.0) * 2.0 * pi + (rand(seed, idx, 20 + k, 0) - 0.5) * 0.5;
+        reach = 0.75 + rand(seed, idx, 20 + k, 1) * 0.45;
+        top_y = h_trunk + 0.85 + rand(seed, idx, 20 + k, 2) * 0.45;
+
+        ex = cos(ang) * reach;
+        ez = sin(ang) * reach;
+        lc = spline([
+            (x: 0.0, y: h_trunk * 0.88, z: 0.0),
+            (x: ex * 0.5, y: h_trunk + 0.35, z: ez * 0.5),
+            (x: ex, y: top_y, z: ez),
+        ]);
+        limb_wood = bark_tube(curve: lc, r0: 0.09, r1: 0.04, res_u: 8, res_v: 8, col: bark_col);
+        c_rad = 0.78 + rand(seed, idx, 20 + k, 3) * 0.25;
+        foliage = place(
+            model: canopy_cluster(radius: c_rad, hue: clamp(hue + (k - 1.5) * 0.08, 0.0, 1.0)),
+            on: ground_frame(ex, top_y + 0.15, ez, yaw: ang, scl: 1.0),
+        );
+        combine([limb_wood, foliage])
+    };
+
+    crown_top = place(
+        model: canopy_cluster(radius: 0.92, hue: hue),
+        on: ground_frame(0.0, h_trunk + 1.25, 0.0, yaw: 0.4, scl: 1.0),
+    );
+
+    combine([trunk, combine(limbs), crown_top])
+}
+
+// --- Mossy Granite Boulder ---
+fn boulder(seed: int, idx: int) -> Surface {
+    gridmesh(res_u: 14, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * pi;
+        theta = v * 2.0 * pi;
+        sp = sin(phi);
+        cp = cos(phi);
+
+        rx = 0.55 * (1.0 + 0.18 * sin(theta * 2.0 + idx) + 0.10 * cos(phi * 3.0));
+        ry = 0.38 * (1.0 + 0.12 * cos(theta * 3.0 - idx));
+        rz = 0.48 * (1.0 + 0.15 * sin(theta * 2.0 - 1.0));
+
+        x = rx * sp * cos(theta);
+        y = ry * cp;
+        z = rz * sp * sin(theta);
+
+        moss = smoothstep(0.15, 0.65, cp);
+        cell = worley(seed + idx, x * 3.5, y * 3.5, z * 3.5);
+        stone_v = 0.16 + 0.08 * cell.hash;
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(stone_v, 0.06, moss),
+                g: lerp(stone_v * 0.98, 0.18, moss),
+                b: lerp(stone_v * 0.95, 0.04, moss),
+            ),
+        )
+    }) |> material(roughness: 0.88, metallic: 0.0)
+}
+
+// --- Forest Mushroom ---
+fn mushroom(cap_r: float, stem_h: float) -> Surface {
+    stem = gridmesh(res_u: 8, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = lerp(0.04, 0.025, u);
+        (
+            position: (x: cos(theta) * r, y: u * stem_h, z: sin(theta) * r),
+            color: (r: 0.68, g: 0.62, b: 0.48),
+        )
+    });
+    cap = gridmesh(res_u: 10, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = u * cap_r;
+        y = stem_h + 0.08 * (1.0 - u * u) - 0.04 * u * u;
+        spots = smoothstep(0.72, 0.88, sin(theta * 5.0) * cos(u * 12.0));
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: (
+                r: lerp(0.58, 0.82, spots),
+                g: lerp(0.06, 0.76, spots),
+                b: lerp(0.04, 0.68, spots),
+            ),
+        )
+    });
+    combine([stem, cap]) |> material(roughness: 0.55, metallic: 0.0)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    floor = forest_floor(seed: seed, radius: 11.5);
+
+    // Scatter 16 pine trees and 10 broadleaf trees using golden-angle spiral
+    golden = 2.39996323;
+    num_trees = 26;
+    trees = range(0, num_trees) |>> fn(i: int) -> Surface {
+        frac = (i + 0.6) / (num_trees * 1.0);
+        dist = 1.6 + 8.6 * sqrt(frac);
+        ang = i * golden + (rand(seed, i, 50, 0) - 0.5) * 0.45;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = terrain_height(px, pz);
+        scl = 0.75 + rand(seed, i, 51, 0) * 0.55;
+        yaw = rand(seed, i, 52, 0) * 2.0 * pi;
+
+        tree_model = if rand(seed, i, 53, 0) < 0.62 {
+            pine_tree(seed: seed, idx: i)
+        } else {
+            broadleaf_tree(seed: seed, idx: i)
+        };
+        place(model: tree_model, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+    };
+
+    // Scatter 8 mossy boulders
+    rocks = range(0, 8) |>> fn(i: int) -> Surface {
+        ang = i * 2.1 + rand(seed, i, 60, 0) * 0.8;
+        dist = 1.2 + rand(seed, i, 61, 0) * 7.5;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = terrain_height(px, pz) + 0.05;
+        scl = 0.7 + rand(seed, i, 62, 0) * 0.8;
+        place(model: boulder(seed: seed, idx: i), on: ground_frame(px, py, pz, yaw: ang, scl: scl))
+    };
+
+    // Scatter 14 forest mushrooms in the clearing
+    shrooms = range(0, 14) |>> fn(i: int) -> Surface {
+        ang = i * golden + 0.5;
+        dist = 0.8 + rand(seed, i, 70, 0) * 5.2;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = terrain_height(px, pz);
+        scl = 0.8 + rand(seed, i, 71, 0) * 0.7;
+        place(model: mushroom(cap_r: 0.14, stem_h: 0.22), on: ground_frame(px, py, pz, yaw: ang, scl: scl))
+    };
+
+    combine([
+        floor,
+        combine(trees),
+        combine(rocks),
+        combine(shrooms),
+    ])
+}
