@@ -1,4 +1,5 @@
-use ariadne::{Color, Label, Report, ReportKind, Source};
+use ariadne::{Color, Label, Report, ReportKind, sources};
+use crate::text::SourceMap;
 use super::{
 	span::{Span, Spanned},
 	Type, TypeKind, UnaryOp, BinaryOp, Value,
@@ -219,7 +220,12 @@ impl<'t> Type<'t> {
 }
 
 impl<'t> TypeError<'t> {
-	pub fn emit(&self, source_id: &str, source_code: &str) {
+	pub fn emit(&self, source_map: &SourceMap) {
+		macro_rules! loc {
+			($span:expr) => {
+				source_map.resolve($span.into_range())
+			};
+		}
 		let report = match self {
 			TypeError::Mismatch { expected, actual } => {
 				let Spanned {
@@ -231,16 +237,16 @@ impl<'t> TypeError<'t> {
 					span: act_span,
 				} = actual;
 
-				let mut builder = Report::build(ReportKind::Error, (source_id, act_span.into_range()))
+				let mut builder = Report::build(ReportKind::Error, loc!(act_span))
 					.with_code("E0101")
 					.with_message(format!("Type mismatch: expected `{exp_ty}`, found `{act_ty}`"))
 					.with_label(
-						Label::new((source_id, act_span.into_range()))
+						Label::new(loc!(act_span))
 							.with_message(format!("this expression has type `{act_ty}`"))
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, exp_span.into_range()))
+						Label::new(loc!(exp_span))
 							.with_message(format!("expected `{exp_ty}` due to this constraint"))
 							.with_color(Color::Cyan),
 					);
@@ -263,16 +269,16 @@ impl<'t> TypeError<'t> {
 				base_span,
 				field_span,
 			} => {
-				let mut builder = Report::build(ReportKind::Error, (source_id, field_span.into_range()))
+				let mut builder = Report::build(ReportKind::Error, loc!(field_span))
 					.with_code("E0106")
 					.with_message(format!("Missing field `{field_name}` on record"))
 					.with_label(
-						Label::new((source_id, field_span.into_range()))
+						Label::new(loc!(field_span))
 							.with_message(format!("expected field `{field_name}`"))
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, base_span.into_range()))
+						Label::new(loc!(base_span))
 							.with_message("record defined or evaluated here")
 							.with_color(Color::Cyan),
 					);
@@ -294,16 +300,16 @@ impl<'t> TypeError<'t> {
 				field_span,
 				base_span,
 			} => {
-				let mut builder = Report::build(ReportKind::Error, (source_id, field_span.into_range()))
+				let mut builder = Report::build(ReportKind::Error, loc!(field_span))
 					.with_code("E0107")
 					.with_message(format!("Unexpected field `{field_name}` in record"))
 					.with_label(
-						Label::new((source_id, field_span.into_range()))
+						Label::new(loc!(field_span))
 							.with_message("not declared in target record schema")
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, base_span.into_range()))
+						Label::new(loc!(base_span))
 							.with_message("target schema defined here")
 							.with_color(Color::Cyan),
 					);
@@ -316,11 +322,11 @@ impl<'t> TypeError<'t> {
 			},*/
 
 			TypeError::NotARecord { actual_type, access_span } => {
-				Report::build(ReportKind::Error, (source_id, access_span.into_range()))
+				Report::build(ReportKind::Error, loc!(access_span))
 					.with_code("E0108")
 					.with_message(format!("Cannot access field on non-record type `{}`", actual_type.inner))
 					.with_label(
-						Label::new((source_id, access_span.into_range()))
+						Label::new(loc!(access_span))
 							.with_message(format!("expression has type `{}`", actual_type.inner))
 							.with_color(Color::Red),
 					)
@@ -328,11 +334,11 @@ impl<'t> TypeError<'t> {
 			},
 
 			TypeError::UnresolvedAlias { alias, span/*, similar*/ } => {
-				let report = Report::build(ReportKind::Error, (source_id, span.into_range()))
+				let report = Report::build(ReportKind::Error, loc!(span))
 					.with_code("E0105")
 					.with_message(format!("Unresolved type alias `{alias}`"))
 					.with_label(
-						Label::new((source_id, span.into_range()))
+						Label::new(loc!(span))
 							.with_message("not found in this scope")
 							.with_color(Color::Red),
 					);
@@ -348,16 +354,16 @@ impl<'t> TypeError<'t> {
 				alias,
 				first_span,
 				duplicate_span,
-			} => Report::build(ReportKind::Error, (source_id, duplicate_span.into_range()))
+			} => Report::build(ReportKind::Error, loc!(duplicate_span))
 				.with_code("E0103")
 				.with_message(format!("Duplicate type alias `{alias}`"))
 				.with_label(
-					Label::new((source_id, duplicate_span.into_range()))
+					Label::new(loc!(duplicate_span))
 						.with_message("redefined here")
 						.with_color(Color::Red),
 				)
 				.with_label(
-					Label::new((source_id, first_span.into_range()))
+					Label::new(loc!(first_span))
 						.with_message("first defined here")
 						.with_color(Color::Cyan),
 				)
@@ -371,14 +377,14 @@ impl<'t> TypeError<'t> {
 					.collect::<Vec<_>>()
 					.join(" -> ");
 
-				let mut builder = Report::build(ReportKind::Error, (source_id, span.into_range()))
+				let mut builder = Report::build(ReportKind::Error, loc!(span))
 					.with_code("E0104")
 					.with_message(format!("Cyclic dependency detected for type alias `{alias}`"))
 					.with_note(format!("Cycle: {cycle_str}"));
 
 				// Primary label on the culprit being resolved
 				builder.add_label(
-					Label::new((source_id, span.into_range()))
+					Label::new(loc!(span))
 						.with_message(format!("cycle closes here, forming loop: {cycle_str}"))
 						.with_color(Color::Red),
 				);
@@ -386,7 +392,7 @@ impl<'t> TypeError<'t> {
 				/*// Contextual labels highlighting each link in the chain
 				for (step_name, step_span) in cycle_path {
 					builder.add_label(
-						Label::new((source_id, step_span.into_range()))
+						Label::new(loc!(step_span))
 							.with_message(format!("references `{step_name}`"))
 							.with_color(Color::Yellow),
 					);
@@ -401,11 +407,11 @@ impl<'t> TypeError<'t> {
 				similar,
 				available,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, span.into_range()))
+				let mut report = Report::build(ReportKind::Error, loc!(span))
 					.with_code("E0112")
 					.with_message(format!("Cannot find value `{name}` in this scope"))
 					.with_label(
-						Label::new((source_id, span.into_range()))
+						Label::new(loc!(span))
 							.with_message("not found in scope")
 							.with_color(Color::Red),
 					);
@@ -424,11 +430,11 @@ impl<'t> TypeError<'t> {
 				report.finish()
 			},
 
-			TypeError::NotCallable { actual_type, call_span } => Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+			TypeError::NotCallable { actual_type, call_span } => Report::build(ReportKind::Error, loc!(call_span))
 				.with_code("E0111")
 				.with_message(format!("Cannot call non-function type `{}`", actual_type.inner))
 				.with_label(
-					Label::new((source_id, call_span.into_range()))
+					Label::new(loc!(call_span))
 						.with_message(format!("expression has type `{}`", actual_type.inner))
 						.with_color(Color::Red),
 				)
@@ -441,7 +447,7 @@ impl<'t> TypeError<'t> {
 				actual,
 				fn_span,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range())).with_code("E0105");
+				let mut report = Report::build(ReportKind::Error, loc!(call_span)).with_code("E0105");
 
 				let expected_str = if min_expected == max_expected {
 					format!("{min_expected}")
@@ -455,14 +461,14 @@ impl<'t> TypeError<'t> {
 				));
 
 				report.add_label(
-					Label::new((source_id, call_span.into_range()))
+					Label::new(loc!(call_span))
 						.with_message(format!("supplied {actual} argument{}", if *actual == 1 { "" } else { "s" }))
 						.with_color(Color::Red),
 				);
 
 				if let Some(target_fn_span) = fn_span {
 					report.add_label(
-						Label::new((source_id, target_fn_span.into_range()))
+						Label::new(loc!(target_fn_span))
 							.with_message(format!(
 								"defined to take {expected_str} argument{}",
 								if *max_expected == 1 { "" } else { "s" }
@@ -492,23 +498,23 @@ impl<'t> TypeError<'t> {
 				call_span,
 				fn_span,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+				let mut report = Report::build(ReportKind::Error, loc!(call_span))
 					.with_code("E0109")
 					.with_message(format!("Missing required argument `{name}` of type `{expected_type}`"))
 					.with_label(
-						Label::new((source_id, call_span.into_range()))
+						Label::new(loc!(call_span))
 							.with_message(format!("missing argument `{name}: {expected_type}` in this invocation"))
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, param_span.into_range()))
+						Label::new(loc!(param_span))
 							.with_message(format!("`{name}: {expected_type}` declared here without a default value"))
 							.with_color(Color::Blue),
 					);
 
 				if let Some(target_fn_span) = fn_span {
 					report.add_label(
-						Label::new((source_id, target_fn_span.into_range()))
+						Label::new(loc!(target_fn_span))
 							.with_message("in this callable definition")
 							.with_color(Color::Yellow),
 					);
@@ -528,13 +534,13 @@ impl<'t> TypeError<'t> {
 				expected_count,
 				actual_position,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, span.into_range())).with_code("E0106");
+				let mut report = Report::build(ReportKind::Error, loc!(span)).with_code("E0106");
 
 				if let Some(arg_name) = name {
 					// --- Case 1: Unexpected Named Argument ---
 					report.set_message(format!("Unknown named argument `{arg_name}`"));
 					report.add_label(
-						Label::new((source_id, span.into_range()))
+						Label::new(loc!(span))
 							.with_message(format!("unexpected argument `{arg_name}`"))
 							.with_color(Color::Red),
 					);
@@ -552,7 +558,7 @@ impl<'t> TypeError<'t> {
 
 					report.set_message(format!("Too many positional arguments: expected at most {expected_count}"));
 					report.add_label(
-						Label::new((source_id, span.into_range()))
+						Label::new(loc!(span))
 							.with_message(format!("unexpected extra argument{pos_str}"))
 							.with_color(Color::Red),
 					);
@@ -574,16 +580,16 @@ impl<'t> TypeError<'t> {
 				parameter_name,
 				first_span,
 				duplicate_span,
-			} => Report::build(ReportKind::Error, (source_id, duplicate_span.into_range()))
+			} => Report::build(ReportKind::Error, loc!(duplicate_span))
 				.with_code("E0115")
 				.with_message(format!("Argument `{parameter_name}` passed multiple times"))
 				.with_label(
-					Label::new((source_id, duplicate_span.into_range()))
+					Label::new(loc!(duplicate_span))
 						.with_message("duplicate argument provided here")
 						.with_color(Color::Red),
 				)
 				.with_label(
-					Label::new((source_id, first_span.into_range()))
+					Label::new(loc!(first_span))
 						.with_message("first passed here")
 						.with_color(Color::Cyan),
 				)
@@ -593,16 +599,16 @@ impl<'t> TypeError<'t> {
 				positional_span,
 				named_span,
 				named_name,
-			} => Report::build(ReportKind::Error, (source_id, positional_span.into_range()))
+			} => Report::build(ReportKind::Error, loc!(positional_span))
 				.with_code("E0108")
 				.with_message("Positional argument cannot follow a named argument")
 				.with_label(
-					Label::new((source_id, positional_span.into_range()))
+					Label::new(loc!(positional_span))
 						.with_message("positional argument not allowed here")
 						.with_color(Color::Red),
 				)
 				.with_label(
-					Label::new((source_id, named_span.into_range()))
+					Label::new(loc!(named_span))
 						.with_message(format!("keyword arguments started here with `{named_name}`"))
 						.with_color(Color::Blue),
 				)
@@ -617,18 +623,18 @@ impl<'t> TypeError<'t> {
 				similar,
 				fn_span,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, name.span.into_range()))
+				let mut report = Report::build(ReportKind::Error, loc!(name.span))
 					.with_code("E0106")
 					.with_message(format!("Unexpected named argument `{}`", name.inner))
 					.with_label(
-						Label::new((source_id, name.span.into_range()))
+						Label::new(loc!(name.span))
 							.with_message(format!("unknown parameter `{}`", name.inner))
 							.with_color(Color::Red),
 					);
 
 				if let Some(target_fn_span) = fn_span {
 					report.add_label(
-						Label::new((source_id, target_fn_span.into_range()))
+						Label::new(loc!(target_fn_span))
 							.with_message("parameters declared here")
 							.with_color(Color::Blue),
 					);
@@ -655,11 +661,11 @@ impl<'t> TypeError<'t> {
 				let s_expected = if *expected == 1 { "" } else { "s" };
 				let s_excess = if excess == 1 { "" } else { "s" };
 
-				let mut report = Report::build(ReportKind::Error, (source_id, call_span.into_range()))
+				let mut report = Report::build(ReportKind::Error, loc!(call_span))
 					.with_code("E0107")
 					.with_message(format!("Function takes {expected} argument{s_expected} but {actual} were supplied"))
 					.with_label(
-						Label::new((source_id, call_span.into_range()))
+						Label::new(loc!(call_span))
 							.with_message(format!("call supplied {actual} arguments"))
 							.with_color(Color::Red),
 					);
@@ -667,7 +673,7 @@ impl<'t> TypeError<'t> {
 				// Highlight each surplus argument directly
 				for (i, span) in surplus_spans.iter().enumerate() {
 					report.add_label(
-						Label::new((source_id, span.into_range()))
+						Label::new(loc!(span))
 							.with_message(format!("unexpected argument #{}", expected + i + 1))
 							.with_color(Color::Yellow),
 					);
@@ -675,7 +681,7 @@ impl<'t> TypeError<'t> {
 
 				if let Some(target_fn_span) = fn_span {
 					report.add_label(
-						Label::new((source_id, target_fn_span.into_range()))
+						Label::new(loc!(target_fn_span))
 							.with_message(format!("defined to take {expected} argument{s_expected} here"))
 							.with_color(Color::Blue),
 					);
@@ -686,29 +692,29 @@ impl<'t> TypeError<'t> {
 				report.finish()
 			},*/
 
-			TypeError::InvalidUnaryOp { op, operand_type, span } => Report::build(ReportKind::Error, (source_id, span.into_range()))
+			TypeError::InvalidUnaryOp { op, operand_type, span } => Report::build(ReportKind::Error, loc!(span))
 				.with_code("E0116")
 				.with_message(format!("Operator `{op:?}` cannot be applied to type `{}`", operand_type.inner))
 				.with_label(
-					Label::new((source_id, operand_type.span.into_range()))
+					Label::new(loc!(operand_type.span))
 						.with_message(format!("has type `{}`", operand_type.inner))
 						.with_color(Color::Red),
 				)
 				.finish(),
 
-			TypeError::InvalidBinaryOp { op, lhs, rhs, span } => Report::build(ReportKind::Error, (source_id, span.into_range()))
+			TypeError::InvalidBinaryOp { op, lhs, rhs, span } => Report::build(ReportKind::Error, loc!(span))
 				.with_code("E0117")
 				.with_message(format!(
 					"Operator `{op:?}` cannot be applied to types `{}` and `{}`",
 					lhs.inner, rhs.inner
 				))
 				.with_label(
-					Label::new((source_id, lhs.span.into_range()))
+					Label::new(loc!(lhs.span))
 						.with_message(format!("left operand has type `{}`", lhs.inner))
 						.with_color(Color::Cyan),
 				)
 				.with_label(
-					Label::new((source_id, rhs.span.into_range()))
+					Label::new(loc!(rhs.span))
 						.with_message(format!("right operand has type `{}`", rhs.inner))
 						.with_color(Color::Red),
 				)
@@ -718,16 +724,16 @@ impl<'t> TypeError<'t> {
 				actual_type,
 				span,
 				op_span,
-			} => Report::build(ReportKind::Error, (source_id, span.into_range()))
+			} => Report::build(ReportKind::Error, loc!(span))
 				.with_code("E0120")
 				.with_message(format!("Cannot apply pipe-map `|>>` to non-iterable type `{}`", actual_type.inner))
 				.with_label(
-					Label::new((source_id, span.into_range()))
+					Label::new(loc!(span))
 						.with_message(format!("this has type `{}`, expected a collection", actual_type.inner))
 						.with_color(Color::Red),
 				)
 				.with_label(
-					Label::new((source_id, op_span.into_range()))
+					Label::new(loc!(op_span))
 						.with_message("pipe-map `|>>` maps over items in a collection")
 						.with_color(Color::Cyan),
 				)
@@ -738,16 +744,16 @@ impl<'t> TypeError<'t> {
 				base_type,
 				base_span,
 				index_span,
-			} => Report::build(ReportKind::Error, (source_id, base_span.into_range()))
+			} => Report::build(ReportKind::Error, loc!(base_span))
 				.with_code("E0117")
 				.with_message(format!("Cannot index into value of type `{}`", base_type.inner))
 				.with_label(
-					Label::new((source_id, base_span.into_range()))
+					Label::new(loc!(base_span))
 						.with_message(format!("this has type `{}`", base_type.inner))
 						.with_color(Color::Red),
 				)
 				.with_label(
-					Label::new((source_id, index_span.into_range()))
+					Label::new(loc!(index_span))
 						.with_message("index access `[...]` requires a List or collection")
 						.with_color(Color::Cyan),
 				)
@@ -759,16 +765,16 @@ impl<'t> TypeError<'t> {
 				index_span,
 				collection_span,
 			} => {
-				let mut report = Report::build(ReportKind::Error, (source_id, index_span.into_range()))
+				let mut report = Report::build(ReportKind::Error, loc!(index_span))
 					.with_code("E0123")
 					.with_message(format!("Index out of bounds: index is {index}, but collection length is {len}"))
 					.with_label(
-						Label::new((source_id, index_span.into_range()))
+						Label::new(loc!(index_span))
 							.with_message(format!("index {index} is out of range"))
 							.with_color(Color::Red),
 					)
 					.with_label(
-						Label::new((source_id, collection_span.into_range()))
+						Label::new(loc!(collection_span))
 							.with_message(format!("this list has a length of {len}"))
 							.with_color(Color::Blue),
 					);
@@ -784,6 +790,6 @@ impl<'t> TypeError<'t> {
 				report.finish()
 			},
 		};
-		let _ = report.eprint((source_id, Source::from(source_code)));
+		let _ = report.eprint(sources(source_map.sources()));
 	}
 }

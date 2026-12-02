@@ -2,23 +2,24 @@ use crate::ast::{Spanned, *};
 use chumsky::{extra::Err, prelude::*};
 pub use chumsky::Parser;
 
-use ariadne::{Color, Fmt, Label, Report, ReportKind, Source};
+use crate::text::SourceMap;
+use ariadne::{Color, Fmt, Label, Report, ReportKind, sources};
 use chumsky::error::Rich;
 use chumsky::span::SimpleSpan;
 
 pub trait EmitParseError {
-	fn emit(&self, source_id: &str, source_code: &str);
+	fn emit(&self, source_map: &SourceMap);
 }
 
 impl<'a> EmitParseError for Rich<'a, char, SimpleSpan<usize>> {
-	fn emit(&self, source_id: &str, source_code: &str) {
-		let span_range: std::ops::Range<usize> = self.span().into_range();
+	fn emit(&self, source_map: &SourceMap) {
+		let loc = source_map.resolve(self.span().into_range());
 
-		let mut builder = Report::build(ReportKind::Error, (source_id, span_range.clone()))
+		let mut builder = Report::build(ReportKind::Error, loc.clone())
 			.with_code("E0001")
 			.with_message(self.reason().to_string())
 			.with_label(
-				Label::new((source_id, span_range))
+				Label::new(loc)
 					.with_message(format!("{}", self.reason().fg(Color::Red)))
 					.with_color(Color::Red),
 			);
@@ -29,7 +30,7 @@ impl<'a> EmitParseError for Rich<'a, char, SimpleSpan<usize>> {
 			builder = builder.with_help(format!("Expected one of: {}", expected.join(", ").as_str().fg(Color::Yellow)));
 		}
 
-		builder.finish().eprint((source_id, Source::from(source_code))).unwrap();
+		builder.finish().eprint(sources(source_map.sources())).unwrap();
 	}
 }
 
