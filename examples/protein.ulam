@@ -1,0 +1,570 @@
+// Procedural Folded Alpha/Beta Protein (Ribbon / Cartoon Representation)
+// Features a 4-stranded twisted antiparallel beta-sheet with arrowheads,
+// 4 surrounding alpha-helices with analytical Frenet-free ribbon frames,
+// continuous connecting loops, and a bound metallo-cofactor in the pocket.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(dot3(v, v));
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn lerp3(a: Vec3, b: Vec3, t: float) -> Vec3 = (
+    x: lerp(a.x, b.x, t),
+    y: lerp(a.y, b.y, t),
+    z: lerp(a.z, b.z, t),
+);
+
+fn lerp_color(a: Color, b: Color, t: float) -> Color = (
+    r: lerp(a.r, b.r, t),
+    g: lerp(a.g, b.g, t),
+    b: lerp(a.b, b.b, t),
+);
+
+// Orthonormal basis perpendicular to axis `a`
+fn perp_basis_u(a: Vec3) -> Vec3 {
+    ref_v = if abs(a.y) < 0.9 { (x: 0.0, y: 1.0, z: 0.0) } else { (x: 1.0, y: 0.0, z: 0.0) };
+    norm3(cross3(ref_v, a))
+}
+
+// --- Alpha-Helix Endpoint Evaluator ---
+fn helix_point(
+    c0: Vec3,
+    axis: Vec3,
+    length: float,
+    radius: float,
+    turns: float,
+    phase0: float,
+    t: float
+) -> Vec3 {
+    a = norm3(axis);
+    u_vec = perp_basis_u(a);
+    v_vec = norm3(cross3(a, u_vec));
+    phi = phase0 + 2.0 * pi * turns * t;
+    radial = add3(scale3(u_vec, cos(phi)), scale3(v_vec, sin(phi)));
+    add3(add3(c0, scale3(a, length * t)), scale3(radial, radius))
+}
+
+fn helix_tangent(
+    axis: Vec3,
+    length: float,
+    radius: float,
+    turns: float,
+    phase0: float,
+    t: float
+) -> Vec3 {
+    a = norm3(axis);
+    u_vec = perp_basis_u(a);
+    v_vec = norm3(cross3(a, u_vec));
+    phi = phase0 + 2.0 * pi * turns * t;
+    dphi = 2.0 * pi * turns;
+    dradial = add3(scale3(u_vec, -sin(phi) * dphi * radius), scale3(v_vec, cos(phi) * dphi * radius));
+    norm3(add3(scale3(a, length), dradial))
+}
+
+// --- Alpha-Helix Ribbon Surface ---
+// Flat-oval ribbon coiled around the helix cylinder, tapering to loop radius at ends
+fn alpha_helix(
+    c0: Vec3,
+    axis: Vec3,
+    length: float,
+    radius: float,
+    turns: float,
+    phase0: float,
+    ribbon_half_w: float,
+    ribbon_half_t: float,
+    loop_r: float,
+    col_outer: Color,
+    col_inner: Color,
+    col_loop: Color
+) -> Surface {
+    a = norm3(axis);
+    u_vec = perp_basis_u(a);
+    v_vec = norm3(cross3(a, u_vec));
+    res_u = int(turns * 28.0);
+
+    gridmesh(res_u: res_u, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = phase0 + 2.0 * pi * turns * u;
+        radial = add3(scale3(u_vec, cos(phi)), scale3(v_vec, sin(phi)));
+        center = add3(add3(c0, scale3(a, length * u)), scale3(radial, radius));
+
+        dphi = 2.0 * pi * turns;
+        dradial = add3(scale3(u_vec, -sin(phi) * dphi * radius), scale3(v_vec, cos(phi) * dphi * radius));
+        tang = norm3(add3(scale3(a, length), dradial));
+
+        // Width lies along cylinder wall, thickness points radially
+        width_dir = norm3(cross3(tang, radial));
+        thick_dir = radial;
+
+        // Smooth transition from round loop tube at ends to flat wide ribbon in body
+        body_env = smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.92, u);
+        hw = lerp(loop_r, ribbon_half_w, body_env);
+        ht = lerp(loop_r, ribbon_half_t, body_env);
+
+        theta = v * 2.0 * pi;
+        // Superellipse-like cross-section for crisp yet smooth ribbon edges
+        cw = cos(theta);
+        st = sin(theta);
+        cw_s = if cw >= 0.0 { sqrt(cw) } else { -sqrt(-cw) };
+        st_s = st;
+
+        offset = add3(scale3(width_dir, cw_s * hw), scale3(thick_dir, st_s * ht));
+        pos = add3(center, offset);
+
+        // Color: outer face rich coral-crimson, inner face deeper plum-rose, ends blend to loop
+        outer_mix = smoothstep(-0.6, 0.6, st);
+        ribbon_col = lerp_color(col_inner, col_outer, outer_mix);
+        col = lerp_color(col_loop, ribbon_col, body_env);
+
+        (position: pos, color: col)
+    })
+}
+
+// --- Beta-Strand Ribbon with Arrowhead ---
+// Gently arched & twisted pleated ribbon with a sharp C-terminal arrowhead
+fn beta_strand(
+    p_start: Vec3,
+    p_end: Vec3,
+    arch_offset: Vec3,
+    sheet_normal: Vec3,
+    twist_rad: float,
+    half_w: float,
+    half_t: float,
+    loop_r: float,
+    col_top: Color,
+    col_edge: Color,
+    col_loop: Color
+) -> Surface {
+    n0 = norm3(sheet_normal);
+    chord = sub3(p_end, p_start);
+    mid = add3(lerp3(p_start, p_end, 0.5), arch_offset);
+    curve = spline([p_start, lerp3(p_start, mid, 0.5), mid, lerp3(mid, p_end, 0.5), p_end]);
+
+    gridmesh(res_u: 56, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        tang = f.tangent;
+
+        // Stabilized normal with gentle twist along strand
+        base_n = norm3(sub3(n0, scale3(tang, dot3(n0, tang))));
+        base_w = norm3(cross3(tang, base_n));
+        ang = (u - 0.5) * twist_rad;
+        ca = cos(ang);
+        sa = sin(ang);
+        thick_dir = add3(scale3(base_n, ca), scale3(base_w, sa));
+        width_dir = add3(scale3(base_w, ca), scale3(base_n, -sa));
+
+        // Subtle beta-pleat wave along strand
+        pleat = 0.045 * sin(u * 6.0 * pi) * smoothstep(0.05, 0.15, u) * smoothstep(0.75, 0.65, u);
+        center = add3(f.position, scale3(thick_dir, pleat));
+
+        // Width profile: round loop -> strand body -> arrowhead flare -> sharp tip
+        entry_env = smoothstep(0.0, 0.08, u);
+        arrow_start = 0.72;
+        hw = if u < arrow_start {
+            lerp(loop_r, half_w, entry_env)
+        } else {
+            // Sharp shoulder flare at 0.72..0.75, then linear taper to tip
+            shoulder = smoothstep(arrow_start, arrow_start + 0.025, u);
+            tip_t = clamp((u - arrow_start) / (1.0 - arrow_start), 0.0, 1.0);
+            flare_w = lerp(half_w, half_w * 1.72, shoulder);
+            lerp(flare_w, loop_r * 0.85, tip_t)
+        };
+
+        exit_env = smoothstep(1.0, 0.93, u);
+        ht = lerp(loop_r, half_t, entry_env * exit_env);
+
+        theta = v * 2.0 * pi;
+        cw = cos(theta);
+        st = sin(theta);
+        // Boxy-beveled cross-section for crisp sheet edges
+        cw_s = if cw >= 0.0 { sqrt(cw) } else { -sqrt(-cw) };
+
+        offset = add3(scale3(width_dir, cw_s * hw), scale3(thick_dir, st * ht));
+        pos = add3(center, offset);
+
+        edge_mix = smoothstep(0.55, 0.98, abs(cw));
+        strand_col = lerp_color(col_top, col_edge, edge_mix);
+        end_env = entry_env * exit_env;
+        col = lerp_color(col_loop, strand_col, end_env);
+
+        (position: pos, color: col)
+    })
+}
+
+// --- Smooth Connecting Loop Tube (Twist-Free Reference Frame) ---
+fn loop_tube(
+    points: [Vec3],
+    ref_dir: Vec3,
+    radius: float,
+    col_a: Color,
+    col_b: Color,
+    res_u: int = 64
+) -> Surface {
+    curve = spline(points);
+    r_dir = norm3(ref_dir);
+    gridmesh(res_u: res_u, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        tang = f.tangent;
+        n_vec = norm3(cross3(tang, r_dir));
+        b_vec = norm3(cross3(tang, n_vec));
+        theta = v * 2.0 * pi;
+        offset = add3(
+            scale3(n_vec, cos(theta) * radius),
+            scale3(b_vec, sin(theta) * radius),
+        );
+        col = lerp_color(col_a, col_b, u);
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+// --- Terminus Cap (Smooth Rounded End) ---
+fn terminus_cap(pos: Vec3, tang: Vec3, radius: float, col: Color) -> Surface {
+    t_dir = norm3(tang);
+    u_vec = perp_basis_u(t_dir);
+    v_vec = norm3(cross3(t_dir, u_vec));
+    gridmesh(res_u: 10, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * 0.5 * pi;
+        r = radius * cos(phi);
+        h = radius * sin(phi);
+        theta = v * 2.0 * pi;
+        radial = add3(scale3(u_vec, cos(theta) * r), scale3(v_vec, sin(theta) * r));
+        p = add3(pos, add3(scale3(t_dir, h), radial));
+        (position: p, color: col)
+    })
+}
+
+// --- Sphere Helper (for Metal Ion & Ligand Atoms) ---
+fn atom_sphere(center: Vec3, radius: float, col: Color) -> Surface {
+    gridmesh(res_u: 18, res_v: 24, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * pi;
+        theta = v * 2.0 * pi;
+        sp = sin(phi);
+        p = (
+            x: center.x + radius * sp * cos(theta),
+            y: center.y + radius * cos(phi),
+            z: center.z + radius * sp * sin(theta),
+        );
+        (position: p, color: col)
+    })
+}
+
+// --- Bond Stick Helper ---
+fn bond_stick(a: Vec3, b: Vec3, radius: float, col_a: Color, col_b: Color) -> Surface {
+    dir = norm3(sub3(b, a));
+    u_vec = perp_basis_u(dir);
+    v_vec = norm3(cross3(dir, u_vec));
+    gridmesh(res_u: 8, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        c = lerp3(a, b, u);
+        offset = add3(scale3(u_vec, cos(theta) * radius), scale3(v_vec, sin(theta) * radius));
+        (position: add3(c, offset), color: lerp_color(col_a, col_b, u))
+    })
+}
+
+// --- Bound Cofactor (Planar Macrocycle + Central Metal Ion + Axial Ligands) ---
+fn build_cofactor(center: Vec3) -> Surface {
+    col_metal = (r: 0.85, g: 0.52, b: 0.08);
+    col_ring  = (r: 0.72, g: 0.54, b: 0.16);
+    col_nitro = (r: 0.06, g: 0.22, b: 0.75);
+    col_bond  = (r: 0.36, g: 0.37, b: 0.42);
+    col_axial = (r: 0.42, g: 0.44, b: 0.48);
+
+    // Tilted local basis in the binding pocket
+    nx = norm3((x: 0.92, y: -0.22, z: 0.32));
+    nz = norm3(cross3(nx, (x: 0.0, y: 0.90, z: 0.44)));
+    ny = norm3(cross3(nz, nx));
+
+    ion = material(atom_sphere(center, 0.32, col_metal), roughness: 0.18, metallic: 0.78);
+
+    // 4 coordinating nitrogens + outer ring carbons
+    n_pts = range(0, 4) |>> fn(i: int) -> Vec3 {
+        ang = i * 0.5 * pi + 0.25 * pi;
+        add3(center, add3(scale3(nx, cos(ang) * 0.68), scale3(nz, sin(ang) * 0.68)))
+    };
+
+    c_pts = range(0, 8) |>> fn(i: int) -> Vec3 {
+        ang = i * 0.25 * pi;
+        r = if i % 2 == 0 { 1.06 } else { 0.90 };
+        add3(center, add3(scale3(nx, cos(ang) * r), scale3(nz, sin(ang) * r)))
+    };
+
+    n_spheres = n_pts |>> fn(p: Vec3) -> Surface {
+        material(atom_sphere(p, 0.155, col_nitro), roughness: 0.26, metallic: 0.15)
+    };
+
+    coord_bonds = n_pts |>> fn(p: Vec3) -> Surface {
+        material(bond_stick(center, p, 0.068, col_metal, col_nitro), roughness: 0.30, metallic: 0.35)
+    };
+
+    ring_atoms = c_pts |>> fn(p: Vec3) -> Surface {
+        material(atom_sphere(p, 0.13, col_ring), roughness: 0.28, metallic: 0.20)
+    };
+
+    ring_bonds = range(0, 8) |>> fn(i: int) -> Surface {
+        p1 = c_pts[i];
+        p2 = c_pts[(i + 1) % 8];
+        material(bond_stick(p1, p2, 0.062, col_bond, col_bond), roughness: 0.34, metallic: 0.25)
+    };
+
+    // Axial coordination sticks anchoring the metal ion to the beta-sheet pocket
+    ax_back = (x: -0.45, y: 0.15, z: 0.35);
+    ax_bond1 = material(bond_stick(center, ax_back, 0.06, col_metal, col_axial), roughness: 0.35, metallic: 0.20);
+    ax_node1 = material(atom_sphere(ax_back, 0.11, col_axial), roughness: 0.35, metallic: 0.10);
+
+    combine([
+        ion,
+        combine(n_spheres),
+        combine(coord_bonds),
+        combine(ring_atoms),
+        combine(ring_bonds),
+        ax_bond1,
+        ax_node1,
+    ])
+}
+
+// --- Main Protein Assembly ---
+fn main(seed: int) -> Surface {
+    // Palette (Linear RGB for glTF COLOR_0 - calibrated for rich saturation)
+    col_helix_out = (r: 0.58, g: 0.035, b: 0.08); // Rich crimson-coral
+    col_helix_in  = (r: 0.24, g: 0.015, b: 0.06); // Deep ruby inner coil
+    col_sheet_top = (r: 0.015, g: 0.28, b: 0.52); // Deep sapphire-teal
+    col_sheet_edg = (r: 0.045, g: 0.52, b: 0.72); // Crisp cyan edge highlight
+    col_loop      = (r: 0.42, g: 0.44, b: 0.48);  // Cool pearl-slate loop
+
+    loop_r = 0.135;
+
+    // Seed-driven subtle organic tilt variation
+    w = (rand(seed, 1, 0, 0) - 0.5) * 0.15;
+
+    // ---------------------------------------------------------
+    // 1. 4-Stranded Antiparallel Beta-Sheet (Front/Core Saddle)
+    // ---------------------------------------------------------
+    b1_s = (x: -1.75, y: -1.85, z:  0.65);
+    b1_e = (x: -1.65, y:  1.80, z:  0.35);
+    b1 = beta_strand(
+        b1_s, b1_e, (x: -0.10, y: 0.0, z: 0.22), (x: -0.25, y: 0.0, z: 1.0),
+        0.35, 0.34, 0.085, loop_r, col_sheet_top, col_sheet_edg, col_loop
+    );
+
+    b2_s = (x: -0.58, y:  1.88, z:  0.10);
+    b2_e = (x: -0.55, y: -1.90, z:  0.15);
+    b2 = beta_strand(
+        b2_s, b2_e, (x: 0.0, y: 0.0, z: 0.25), (x: -0.08, y: 0.0, z: 1.0),
+        -0.30, 0.34, 0.085, loop_r, col_sheet_top, col_sheet_edg, col_loop
+    );
+
+    b3_s = (x:  0.55, y: -1.85, z:  0.15);
+    b3_e = (x:  0.58, y:  1.92, z:  0.10);
+    b3 = beta_strand(
+        b3_s, b3_e, (x: 0.0, y: 0.0, z: 0.25), (x: 0.08, y: 0.0, z: 1.0),
+        0.30, 0.34, 0.085, loop_r, col_sheet_top, col_sheet_edg, col_loop
+    );
+
+    b4_s = (x:  1.68, y:  1.78, z:  0.40);
+    b4_e = (x:  1.78, y: -1.80, z:  0.70);
+    b4 = beta_strand(
+        b4_s, b4_e, (x: 0.12, y: 0.0, z: 0.22), (x: 0.25, y: 0.0, z: 1.0),
+        -0.35, 0.34, 0.085, loop_r, col_sheet_top, col_sheet_edg, col_loop
+    );
+
+    // ---------------------------------------------------------
+    // 2. 4 Surrounding Alpha-Helices (Back & Flanking Cradle)
+    // ---------------------------------------------------------
+    // Helix 1: Back-left, rising from -Y to +Y
+    h1_c0 = (x: -2.45, y: -2.05, z: -1.75);
+    h1_ax = (x:  0.15, y:  1.00, z: -0.10 + w);
+    h1_len = 4.10; h1_rad = 0.62; h1_turns = 3.2; h1_ph0 = 0.4;
+    h1 = alpha_helix(
+        h1_c0, h1_ax, h1_len, h1_rad, h1_turns, h1_ph0,
+        0.34, 0.105, loop_r, col_helix_out, col_helix_in, col_loop
+    );
+    h1_s = helix_point(h1_c0, h1_ax, h1_len, h1_rad, h1_turns, h1_ph0, 0.0);
+    h1_e = helix_point(h1_c0, h1_ax, h1_len, h1_rad, h1_turns, h1_ph0, 1.0);
+    h1_ts = helix_tangent(h1_ax, h1_len, h1_rad, h1_turns, h1_ph0, 0.0);
+    h1_te = helix_tangent(h1_ax, h1_len, h1_rad, h1_turns, h1_ph0, 1.0);
+
+    // Helix 2: Back-center, descending +Y to -Y
+    h2_c0 = (x: -0.10, y:  2.20, z: -2.55);
+    h2_ax = (x:  0.12, y: -1.00, z:  0.08);
+    h2_len = 4.30; h2_rad = 0.64; h2_turns = 3.4; h2_ph0 = 1.6;
+    h2 = alpha_helix(
+        h2_c0, h2_ax, h2_len, h2_rad, h2_turns, h2_ph0,
+        0.35, 0.105, loop_r, col_helix_out, col_helix_in, col_loop
+    );
+    h2_s = helix_point(h2_c0, h2_ax, h2_len, h2_rad, h2_turns, h2_ph0, 0.0);
+    h2_e = helix_point(h2_c0, h2_ax, h2_len, h2_rad, h2_turns, h2_ph0, 1.0);
+    h2_ts = helix_tangent(h2_ax, h2_len, h2_rad, h2_turns, h2_ph0, 0.0);
+    h2_te = helix_tangent(h2_ax, h2_len, h2_rad, h2_turns, h2_ph0, 1.0);
+
+    // Helix 3: Back-right, rising -Y to +Y
+    h3_c0 = (x:  2.35, y: -1.75, z: -1.80);
+    h3_ax = (x: -0.18, y:  1.00, z:  0.15);
+    h3_len = 3.85; h3_rad = 0.60; h3_turns = 3.0; h3_ph0 = 0.9;
+    h3 = alpha_helix(
+        h3_c0, h3_ax, h3_len, h3_rad, h3_turns, h3_ph0,
+        0.34, 0.105, loop_r, col_helix_out, col_helix_in, col_loop
+    );
+    h3_s = helix_point(h3_c0, h3_ax, h3_len, h3_rad, h3_turns, h3_ph0, 0.0);
+    h3_e = helix_point(h3_c0, h3_ax, h3_len, h3_rad, h3_turns, h3_ph0, 1.0);
+    h3_ts = helix_tangent(h3_ax, h3_len, h3_rad, h3_turns, h3_ph0, 0.0);
+    h3_te = helix_tangent(h3_ax, h3_len, h3_rad, h3_turns, h3_ph0, 1.0);
+
+    // Helix 4: Top-front cap helix arching across the upper pocket
+    h4_c0 = (x:  2.10, y:  2.55, z:  0.30);
+    h4_ax = (x: -1.00, y:  0.18, z:  0.22 - w);
+    h4_len = 3.40; h4_rad = 0.56; h4_turns = 2.6; h4_ph0 = 2.1;
+    h4 = alpha_helix(
+        h4_c0, h4_ax, h4_len, h4_rad, h4_turns, h4_ph0,
+        0.32, 0.10, loop_r, col_helix_out, col_helix_in, col_loop
+    );
+    h4_s = helix_point(h4_c0, h4_ax, h4_len, h4_rad, h4_turns, h4_ph0, 0.0);
+    h4_e = helix_point(h4_c0, h4_ax, h4_len, h4_rad, h4_turns, h4_ph0, 1.0);
+    h4_ts = helix_tangent(h4_ax, h4_len, h4_rad, h4_turns, h4_ph0, 0.0);
+    h4_te = helix_tangent(h4_ax, h4_len, h4_rad, h4_turns, h4_ph0, 1.0);
+
+    // ---------------------------------------------------------
+    // 3. Continuous Polypeptide Loops (N -> b1 -> b2 -> h1 -> h2 -> b3 -> h3 -> b4 -> h4 -> C)
+    // ---------------------------------------------------------
+    // N-terminal tail -> b1_s
+    n_term = (x: -2.60, y: -2.55, z: 1.25);
+    l_n = loop_tube([
+        n_term,
+        (x: -2.30, y: -2.48, z: 0.98),
+        (x: -1.92, y: -2.28, z: 0.78),
+        b1_s,
+    ], (x: 0.0, y: 0.0, z: 1.0), loop_r, col_sheet_edg, col_loop, 36);
+    cap_n = terminus_cap(n_term, (x: -0.3, y: -0.07, z: 0.27), loop_r, col_sheet_edg);
+
+    // b1_e -> b2_s (Beta hairpin at top)
+    l_12 = loop_tube([
+        b1_e,
+        (x: -1.58, y: 2.35, z: 0.28),
+        (x: -1.12, y: 2.58, z: 0.16),
+        (x: -0.66, y: 2.36, z: 0.12),
+        b2_s,
+    ], (x: 0.0, y: 0.0, z: 1.0), loop_r, col_loop, col_loop, 40);
+
+    // b2_e -> h1_s (Bottom-left crossover loop)
+    l_2h1 = loop_tube([
+        b2_e,
+        (x: -0.58, y: -2.42, z: 0.10),
+        (x: -1.05, y: -2.85, z: -0.35),
+        (x: -1.70, y: -2.85, z: -1.05),
+        sub3(h1_s, scale3(h1_ts, 0.50)),
+        h1_s,
+    ], (x: 0.7, y: 0.0, z: -0.7), loop_r, col_loop, col_loop, 64);
+
+    // h1_e -> h2_s (Top-back loop, wide graceful arch)
+    l_h1h2 = loop_tube([
+        h1_e,
+        add3(h1_e, scale3(h1_te, 0.45)),
+        (x: -1.45, y: 2.85, z: -2.10),
+        (x: -0.75, y: 2.85, z: -2.38),
+        sub3(h2_s, scale3(h2_ts, 0.45)),
+        h2_s,
+    ], (x: 0.0, y: 0.0, z: 1.0), loop_r, col_loop, col_loop, 64);
+
+    // h2_e -> b3_s (Bottom-center return loop)
+    l_h23 = loop_tube([
+        h2_e,
+        add3(h2_e, scale3(h2_te, 0.45)),
+        (x: 0.25, y: -2.82, z: -1.55),
+        (x: 0.45, y: -2.75, z: -0.65),
+        (x: 0.52, y: -2.35, z: -0.10),
+        b3_s,
+    ], (x: 1.0, y: 0.0, z: 0.0), loop_r, col_loop, col_loop, 64);
+
+    // b3_e -> h3_s (Sweeping right-side loop from top of b3 to bottom of h3)
+    l_3h3 = loop_tube([
+        b3_e,
+        (x: 0.68, y: 2.45, z: -0.10),
+        (x: 1.45, y: 2.45, z: -0.95),
+        (x: 2.20, y: 1.15, z: -2.15),
+        (x: 2.48, y: -0.55, z: -2.42),
+        (x: 2.45, y: -1.75, z: -2.25),
+        sub3(h3_s, scale3(h3_ts, 0.42)),
+        h3_s,
+    ], (x: 0.7, y: 0.0, z: 0.7), loop_r, col_loop, col_loop, 80);
+
+    // h3_e -> b4_s (Top-right crossover)
+    l_h34 = loop_tube([
+        h3_e,
+        add3(h3_e, scale3(h3_te, 0.42)),
+        (x: 1.92, y: 2.52, z: -0.75),
+        (x: 1.75, y: 2.28, z: 0.10),
+        b4_s,
+    ], (x: 0.7, y: 0.0, z: 0.7), loop_r, col_loop, col_loop, 48);
+
+    // b4_e -> h4_s (Long sweeping arc up the right flank to the top cap helix)
+    l_4h4 = loop_tube([
+        b4_e,
+        (x: 1.88, y: -2.32, z: 0.80),
+        (x: 2.65, y: -1.65, z: 0.92),
+        (x: 3.08, y: 0.15, z: 0.82),
+        (x: 2.95, y: 1.85, z: 0.62),
+        sub3(h4_s, scale3(h4_ts, 0.45)),
+        h4_s,
+    ], (x: 0.0, y: 0.0, z: 1.0), loop_r, col_loop, col_loop, 80);
+
+    // h4_e -> C-terminal tail
+    c_term = (x: -2.25, y: 3.45, z: 1.55);
+    l_c = loop_tube([
+        h4_e,
+        add3(h4_e, scale3(h4_te, 0.42)),
+        (x: -1.85, y: 3.32, z: 1.35),
+        c_term,
+    ], (x: 0.0, y: 1.0, z: 0.0), loop_r, col_loop, col_helix_out, 36);
+    cap_c = terminus_cap(c_term, (x: -0.4, y: 0.13, z: 0.2), loop_r, col_helix_out);
+
+    // ---------------------------------------------------------
+    // 4. Combine & Apply Studio PBR Materials
+    // ---------------------------------------------------------
+    sheets = material(combine([b1, b2, b3, b4]), roughness: 0.28, metallic: 0.06);
+    helices = material(combine([h1, h2, h3, h4]), roughness: 0.30, metallic: 0.08);
+    loops = material(
+        combine([l_n, cap_n, l_12, l_2h1, l_h1h2, l_h23, l_3h3, l_h34, l_4h4, l_c, cap_c]),
+        roughness: 0.40,
+        metallic: 0.04
+    );
+
+    cofactor = build_cofactor((x: -0.10, y: 0.30, z: 1.12));
+
+    combine([sheets, helices, loops, cofactor])
+}
