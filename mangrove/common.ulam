@@ -1,0 +1,738 @@
+// Shared module for modular pointy-top hexagonal mangrove river tiles.
+// Pointy-top hexagon centered at (0, 0, 0) in Y-up coordinates:
+//   - Top/bottom vertices along +-Z (at z = +-2*apothem/sqrt(3))
+//   - Flat edges along +-X (at x = +-apothem)
+//   - Edge indices 0..5 correspond to outward normals at angles i * 60 deg:
+//     0: +X (0 deg), 1: NE (60 deg), 2: NW (120 deg),
+//     3: -X (180 deg), 4: SW (240 deg), 5: SE (300 deg)
+
+type Vec2   = (x: float, z: float);
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float       = 3.14159265359;
+let APOTHEM: float  = 6.0;
+let GROUND_Y: float = 0.28;
+let BED_Y: float    = -0.34;
+let WATER_Y: float  = -0.03;
+let BOT_Y: float    = -0.52;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn ground_frame(px: float, py: float, pz: float, yaw: float, scl: float) -> Frame {
+    c = cos(yaw);
+    s = sin(yaw);
+    (
+        position: (x: px, y: py, z: pz),
+        tangent: (x: 0.0, y: 1.0, z: 0.0),
+        normal: (x: c, y: 0.0, z: s),
+        binormal: (x: -s, y: 0.0, z: c),
+        scale: (x: scl, y: scl, z: scl),
+    )
+}
+
+fn twist_frame(f: Frame, angle: float) -> Frame {
+    c = cos(angle);
+    s = sin(angle);
+    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
+    new_b = norm3(cross3(f.tangent, new_n));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: new_n,
+        binormal: new_b,
+        scale: f.scale,
+    )
+}
+
+fn rotate_x(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: c, z: sn);
+    n = (x: 1.0, y: 0.0, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_y(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: 1.0, z: 0.0);
+    n = (x: c, y: 0.0, z: -sn);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_z(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    n = (x: c, y: sn, z: 0.0);
+    t = (x: -sn, y: c, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+// --- Pointy-Top Hexagon Geometry (flat edges at +-X, vertices at +-Z) ---
+fn hex_norm(x: float, z: float, apothem: float) -> float {
+    max_f(abs(x), abs(x) * 0.5 + abs(z) * 0.86602540378) / apothem
+}
+
+fn hex_radius(theta: float) -> float {
+    step = pi / 3.0;
+    k = int(theta / step + 100.5) - 100;
+    local = theta - k * step;
+    1.0 / cos(local)
+}
+
+fn has_edge(mask: int, e: int) -> bool {
+    p = if e == 0 { 1 }
+        else if e == 1 { 2 }
+        else if e == 2 { 4 }
+        else if e == 3 { 8 }
+        else if e == 4 { 16 }
+        else { 32 };
+    int(mask / p + 0.0001) % 2 == 1
+}
+
+fn edge_count(mask: int) -> int {
+    (if has_edge(mask, 0) { 1 } else { 0 })
+    + (if has_edge(mask, 1) { 1 } else { 0 })
+    + (if has_edge(mask, 2) { 1 } else { 0 })
+    + (if has_edge(mask, 3) { 1 } else { 0 })
+    + (if has_edge(mask, 4) { 1 } else { 0 })
+    + (if has_edge(mask, 5) { 1 } else { 0 })
+}
+
+fn edge_normal(e: int) -> Vec2 {
+    ang = e * (pi / 3.0);
+    (x: cos(ang), z: sin(ang))
+}
+
+fn edge_tangent(e: int) -> Vec2 {
+    ang = e * (pi / 3.0);
+    (x: -sin(ang), z: cos(ang))
+}
+
+fn edge_midpoint(e: int, apothem: float) -> Vec2 {
+    n = edge_normal(e);
+    (x: n.x * apothem, z: n.z * apothem)
+}
+
+// --- 2D Segment & Cubic Bezier Distance ---
+fn dist_seg2(px: float, pz: float, ax: float, az: float, bx: float, bz: float) -> float {
+    abx = bx - ax;
+    abz = bz - az;
+    len2 = abx * abx + abz * abz;
+    t = if len2 > 0.000001 {
+        clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0.0, 1.0)
+    } else {
+        0.0
+    };
+    dx = px - (ax + abx * t);
+    dz = pz - (az + abz * t);
+    sqrt(dx * dx + dz * dz)
+}
+
+fn eval_bezier2(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: float, meander: float, mx: float, mz: float) -> Vec2 {
+    u = 1.0 - t;
+    u2 = u * u;
+    t2 = t * t;
+    w0 = u2 * u;
+    w1 = 3.0 * u2 * t;
+    w2 = 3.0 * u * t2;
+    w3 = t2 * t;
+    // Interior S-meander that vanishes with zero value and zero derivative at t=0 and t=1
+    s = sin(t * pi);
+    m = meander * sin(t * pi * 2.0) * s * s;
+    (
+        x: w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x + mx * m,
+        z: w0 * p0.z + w1 * p1.z + w2 * p2.z + w3 * p3.z + mz * m,
+    )
+}
+
+fn bezier_dist_rec(
+    px: float,
+    pz: float,
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    p3: Vec2,
+    meander: float,
+    mx: float,
+    mz: float,
+    i: int,
+    steps: int,
+    prev: Vec2,
+    best: float
+) -> float {
+    if i > steps {
+        best
+    } else {
+        t = (i * 1.0) / (steps * 1.0);
+        cur = eval_bezier2(p0, p1, p2, p3, t, meander, mx, mz);
+        d = dist_seg2(px, pz, prev.x, prev.z, cur.x, cur.z);
+        next_best = min_f(best, d);
+        bezier_dist_rec(px, pz, p0, p1, p2, p3, meander, mx, mz, i + 1, steps, cur, next_best)
+    }
+}
+
+fn dist_cubic_bezier(
+    px: float,
+    pz: float,
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    p3: Vec2,
+    meander: float,
+    mx: float,
+    mz: float
+) -> float {
+    bezier_dist_rec(px, pz, p0, p1, p2, p3, meander, mx, mz, 1, 10, p0, 999.0)
+}
+
+// Find k-th active edge index in mask (0-indexed)
+fn nth_active_edge(mask: int, target: int) -> int {
+    c0 = if has_edge(mask, 0) { 1 } else { 0 };
+    if c0 > target { 0 } else {
+        c1 = c0 + (if has_edge(mask, 1) { 1 } else { 0 });
+        if c1 > target { 1 } else {
+            c2 = c1 + (if has_edge(mask, 2) { 1 } else { 0 });
+            if c2 > target { 2 } else {
+                c3 = c2 + (if has_edge(mask, 3) { 1 } else { 0 });
+                if c3 > target { 3 } else {
+                    c4 = c3 + (if has_edge(mask, 4) { 1 } else { 0 });
+                    if c4 > target { 4 } else { 5 }
+                }
+            }
+        }
+    }
+}
+
+// Distance from (x, z) to the river network for any 6-bit edge mask (1..63).
+// Every active edge enters perpendicularly at its midpoint with exact cross-section.
+fn creek_dist(x: float, z: float, mask: int, apothem: float) -> float {
+    cnt = edge_count(mask);
+    if cnt == 0 {
+        999.0
+    } else if cnt == 1 {
+        e0 = nth_active_edge(mask, 0);
+        n0 = edge_normal(e0);
+        t0 = edge_tangent(e0);
+        p0 = edge_midpoint(e0, apothem);
+        hub = (x: -n0.x * 0.6 + t0.x * 0.45, z: -n0.z * 0.6 + t0.z * 0.45);
+        p1 = (x: p0.x - n0.x * (apothem * 0.42), z: p0.z - n0.z * (apothem * 0.42));
+        p2 = (x: hub.x + n0.x * 1.4 - t0.x * 0.8, z: hub.z + n0.z * 1.4 - t0.z * 0.8);
+        d_ch = dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.35, t0.x, t0.z);
+        // Rounded tidal lagoon at the interior termination
+        lx = x - hub.x;
+        lz = z - hub.z;
+        d_pool = max_f(0.0, sqrt(lx * lx + lz * lz) - 0.55);
+        min_f(d_ch, d_pool)
+    } else if cnt == 2 {
+        e0 = nth_active_edge(mask, 0);
+        e1 = nth_active_edge(mask, 1);
+        n0 = edge_normal(e0);
+        n1 = edge_normal(e1);
+        p0 = edge_midpoint(e0, apothem);
+        p3 = edge_midpoint(e1, apothem);
+        opp = (n0.x * n1.x + n0.z * n1.z) < -0.8;
+        handle = if opp { apothem * 0.45 } else { apothem * 0.52 };
+        p1 = (x: p0.x - n0.x * handle, z: p0.z - n0.z * handle);
+        p2 = (x: p3.x - n1.x * handle, z: p3.z - n1.z * handle);
+        t0 = edge_tangent(e0);
+        meander = if opp { 1.85 } else { 0.35 };
+        dist_cubic_bezier(x, z, p0, p1, p2, p3, meander, t0.x, t0.z)
+    } else {
+        // 3 to 6 active edges: each active edge branches smoothly into a central confluence
+        hub = (x: 0.0, z: 0.0);
+        d0 = if has_edge(mask, 0) {
+            n = edge_normal(0); t = edge_tangent(0); p0 = edge_midpoint(0, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d1 = if has_edge(mask, 1) {
+            n = edge_normal(1); t = edge_tangent(1); p0 = edge_midpoint(1, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d2 = if has_edge(mask, 2) {
+            n = edge_normal(2); t = edge_tangent(2); p0 = edge_midpoint(2, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d3 = if has_edge(mask, 3) {
+            n = edge_normal(3); t = edge_tangent(3); p0 = edge_midpoint(3, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d4 = if has_edge(mask, 4) {
+            n = edge_normal(4); t = edge_tangent(4); p0 = edge_midpoint(4, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d5 = if has_edge(mask, 5) {
+            n = edge_normal(5); t = edge_tangent(5); p0 = edge_midpoint(5, apothem);
+            p1 = (x: p0.x - n.x * (apothem * 0.42), z: p0.z - n.z * (apothem * 0.42));
+            p2 = (x: hub.x + n.x * (apothem * 0.22) + t.x * 0.45, z: hub.z + n.z * (apothem * 0.22) + t.z * 0.45);
+            dist_cubic_bezier(x, z, p0, p1, p2, hub, 0.20, t.x, t.z)
+        } else { 999.0 };
+        d_hub = max_f(0.0, sqrt(x * x + z * z) - 0.38);
+        min_f(min_f(min_f(d0, d1), min_f(d2, d3)), min_f(min_f(d4, d5), d_hub))
+    }
+}
+
+// --- Seamless Tileable Mudbank Heightfield ---
+// Guaranteed identical cross-section at every active edge and constant GROUND_Y
+// along all inactive edges and all 6 corners.
+fn mudbank_height(x: float, z: float, mask: int, apothem: float) -> float {
+    hn = hex_norm(x, z, apothem);
+    edge_blend = smoothstep(0.68, 0.92, hn);
+    width_mod = 1.0 + 0.12 * sin(x * 0.75 + z * 0.55) * (1.0 - edge_blend);
+    dist_creek = creek_dist(x, z, mask, apothem) / width_mod;
+
+    // Reaches bank = 1.0 at dist_creek >= 2.35 (< half_edge_len 3.464)
+    bank = smoothstep(0.85, 2.35, dist_creek);
+    undulation = 0.13 * sin(x * 0.58 + 0.4) * cos(z * 0.52 - 0.3) * (1.0 - edge_blend);
+
+    lerp(BED_Y, GROUND_Y, bank) + undulation * bank
+}
+
+// --- Top Mudbank Surface (seamless square-to-hex parametrization) ---
+fn hex_mud_top(seed: int, mask: int, apothem: float) -> Surface {
+    gridmesh(res_u: 52, res_v: 52, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        r = sqrt(dx * dx + dz * dz);
+        inv_r = if r > 0.000001 { 1.0 / r } else { 0.0 };
+        c1 = if r > 0.000001 { dx * inv_r } else { 1.0 };
+        s1 = if r > 0.000001 { dz * inv_r } else { 0.0 };
+
+        // Pointy-top hex radius matching hex_norm
+        hr = (1.0 / max_f(abs(c1), abs(c1) * 0.5 + abs(s1) * 0.86602540378)) * apothem;
+        x = dx * hr;
+        z = dz * hr;
+        y = mudbank_height(x, z, mask, apothem);
+
+        wet = smoothstep(0.18, -0.06, y);
+        cell = worley(seed + 1, x * 1.2, z * 1.2);
+        silt = 0.78 + 0.22 * cell.hash;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(0.16, 0.07, wet) * silt,
+                g: lerp(0.14, 0.07, wet) * silt,
+                b: lerp(0.10, 0.05, wet) * silt,
+            ),
+        )
+    }) |> material(roughness: 0.86, metallic: 0.0)
+}
+
+// --- Solid Hexagonal Base & Side Skirt ---
+fn hex_skirt(mask: int, apothem: float) -> Surface {
+    gridmesh(res_u: 6, res_v: 72, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        hr = hex_radius(theta) * apothem;
+        px = cos(theta) * hr;
+        pz = sin(theta) * hr;
+        top_y = mudbank_height(px, pz, mask, apothem);
+
+        r = if u < 0.35 { lerp(0.0, hr, u / 0.35) } else { hr };
+        y = if u < 0.35 { BOT_Y } else { lerp(BOT_Y, top_y, (u - 0.35) / 0.65) };
+
+        (
+            position: (x: cos(theta) * r, y: y, z: sin(theta) * r),
+            color: (r: 0.09, g: 0.08, b: 0.06),
+        )
+    }) |> material(roughness: 0.90, metallic: 0.0)
+}
+
+// --- Hexagonal Tidal Water Sheet (flush at active river mouths, tucked inside dry walls) ---
+fn hex_water(mask: int, apothem: float) -> Surface {
+    gridmesh(res_u: 36, res_v: 36, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        r = sqrt(dx * dx + dz * dz);
+        inv_r = if r > 0.000001 { 1.0 / r } else { 0.0 };
+        c1 = if r > 0.000001 { dx * inv_r } else { 1.0 };
+        s1 = if r > 0.000001 { dz * inv_r } else { 0.0 };
+
+        hr_full = (1.0 / max_f(abs(c1), abs(c1) * 0.5 + abs(s1) * 0.86602540378)) * apothem;
+        y_mud = mudbank_height(dx * hr_full, dz * hr_full, mask, apothem);
+        rim_scale = if y_mud < 0.02 { 1.0 } else { 0.95 };
+
+        x = dx * hr_full * rim_scale;
+        z = dz * hr_full * rim_scale;
+        ripple = 0.009 * sin(x * 2.4 + z * 1.8) * cos(z * 2.1 - x * 1.4) * (1.0 - smoothstep(0.68, 0.90, r));
+        (
+            position: (x: x, y: WATER_Y + ripple, z: z),
+            color: (r: 0.03, g: 0.14, b: 0.12),
+        )
+    }) |> material(roughness: 0.12, metallic: 0.05)
+}
+
+// --- Mangrove Bark, Leaves & Branching ---
+fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        flare = 1.0 + 0.12 * (1.0 - u) * (1.0 - u);
+        radius = lerp(r0, r1, u) * flare;
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+
+        tone = lerp(0.42, 0.54, u);
+        (
+            position: add3(f.position, offset),
+            color: (r: tone * 0.98, g: tone * 0.97, b: tone * 0.92),
+        )
+    }) |> material(roughness: 0.82, metallic: 0.0)
+}
+
+fn mangrove_leaf(length: float, half_width: float) -> Surface {
+    gridmesh(res_u: 10, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        s = (v - 0.5) * 2.0;
+        width_profile = sin(u * pi) * (0.85 + 0.25 * u);
+        x = s * half_width * width_profile;
+        y = u * length;
+
+        rib = (1.0 - u) * exp(-20.0 * s * s);
+        cup = (s * s) * 0.07 * width_profile;
+        z = -0.08 * u * u * length + rib * 0.02 + cup;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: 0.10 + rib * 0.12 + u * 0.03,
+                g: 0.26 + rib * 0.14 + (1.0 - abs(s)) * 0.04,
+                b: 0.09 + rib * 0.06,
+            ),
+        )
+    }) |> material(roughness: 0.52, metallic: 0.0)
+}
+
+fn leaf_pair(leaf: Surface, seed: int, depth: int, id: int, pitch: float) -> Surface {
+    j0 = (rand(seed, depth, id, 1) - 0.5) * 0.28;
+    j1 = (rand(seed, depth, id, 2) - 0.5) * 0.28;
+    j2 = (rand(seed, depth, id, 3) - 0.5) * 0.28;
+    j3 = (rand(seed, depth, id, 4) - 0.5) * 0.28;
+    combine([
+        leaf |> rotate_x(pitch + j0) |> rotate_y(j1),
+        leaf |> rotate_x(pitch + j2) |> rotate_y(j3) |> rotate_z(pi),
+    ])
+}
+
+fn terminal_cluster(leaf: Surface, seed: int, depth: int, id: int) -> Surface {
+    tiers = range(0, 3) |>> fn(i: int) -> Surface {
+        s = i / 2.0;
+        y_off = i * 0.11;
+        ang = i * (pi * 0.55) + (rand(seed, depth * 10 + i, id, 5) - 0.5) * 0.4;
+        scl = (1.0 - s * 0.20) * (0.9 + rand(seed, depth * 10 + i, id, 6) * 0.25);
+        t = (x: 0.0, y: 1.0, z: 0.0);
+        n = (x: cos(ang), y: 0.0, z: -sin(ang));
+        f = (
+            position: (x: 0.0, y: y_off, z: 0.0),
+            tangent: t,
+            normal: n,
+            binormal: cross3(t, n),
+            scale: (x: scl, y: scl, z: scl),
+        );
+        pair = leaf_pair(leaf, seed, depth, id * 7 + i, pitch: 0.50 + s * 0.25);
+        place(model: pair, on: f)
+    };
+    combine(tiers)
+}
+
+fn build_branch(
+    seed: int,
+    depth: int,
+    id: int,
+    length: float,
+    r0: float,
+    r1: float,
+    leaf: Surface
+) -> Surface {
+    if depth <= 0 {
+        terminal_cluster(leaf, seed, depth, id)
+    } else {
+        bx = (rand(seed, depth, id, 10) - 0.5) * length * 0.42;
+        bz = (rand(seed, depth, id, 11) - 0.5) * length * 0.42;
+
+        c = spline([
+            (x: 0.0, y: 0.0, z: 0.0),
+            (x: bx * 0.45, y: length * 0.40, z: bz * 0.45),
+            (x: bx, y: length, z: bz),
+        ]);
+
+        v_res = if depth >= 2 { 10 } else { 7 };
+        wood = bark_tube(curve: c, r0: r0, r1: r1, res_u: 8, res_v: v_res);
+
+        apex = eval_frame(c, 0.96);
+        forks = if depth >= 2 { 3 } else { 2 };
+        c_r0 = r1 * (if forks == 3 { 0.62 } else { 0.72 });
+        c_r1 = c_r0 * 0.50;
+        c_len = length * 0.70;
+
+        children = range(0, forks) |>> fn(k: int) -> Surface {
+            az = k * (2.0 * pi / forks) + (rand(seed, depth, id * 5 + k, 13) - 0.5) * 0.55;
+            pitch = 0.68 + (rand(seed, depth, id * 5 + k, 14) - 0.5) * 0.25;
+            len_j = c_len * (0.88 + rand(seed, depth, id * 5 + k, 15) * 0.24);
+            cf = twist_frame(apex, az);
+
+            sub = build_branch(seed, depth: depth - 1, id: id * 5 + k, length: len_j, r0: c_r0, r1: c_r1, leaf: leaf);
+            sub |> rotate_x(pitch) |> place(on: cf)
+        };
+
+        mid_leaves = if depth == 1 {
+            fm = eval_frame(c, 0.55);
+            pair = leaf_pair(leaf, seed, depth, id + 99, pitch: 0.60);
+            place(model: pair, on: fm)
+        } else {
+            combine([])
+        };
+
+        combine([wood, combine(children), mid_leaves])
+    }
+}
+
+fn mangrove_tree(seed: int, tree_idx: int, leaf: Surface) -> Surface {
+    t_seed = seed + tree_idx * 37;
+    lean_x = (rand(t_seed, 1, 0, 0) - 0.5) * 0.28;
+    lean_z = (rand(t_seed, 2, 0, 0) - 0.5) * 0.28;
+    h_trunk = 1.25 + rand(t_seed, 3, 0, 0) * 0.45;
+
+    trunk_c = spline([
+        (x: 0.0, y: -0.15, z: 0.0),
+        (x: lean_x * 0.4, y: h_trunk * 0.5, z: lean_z * 0.4),
+        (x: lean_x, y: h_trunk, z: lean_z),
+    ]);
+    trunk = bark_tube(curve: trunk_c, r0: 0.19, r1: 0.11, res_u: 10, res_v: 10);
+    trunk_top = eval_frame(trunk_c, 0.98);
+
+    props = range(0, 5) |>> fn(i: int) -> Surface {
+        ang = (i / 5.0) * 2.0 * pi + (rand(t_seed, i, 10, 0) - 0.5) * 0.45;
+        reach = 0.70 + rand(t_seed, i, 11, 0) * 0.40;
+        attach_y = 0.40 + rand(t_seed, i, 12, 0) * 0.35;
+        rc = spline([
+            (x: cos(ang) * 0.10, y: attach_y, z: sin(ang) * 0.10),
+            (x: cos(ang) * reach * 0.58, y: attach_y * 0.45, z: sin(ang) * reach * 0.58),
+            (x: cos(ang) * reach, y: -0.22, z: sin(ang) * reach),
+        ]);
+        bark_tube(curve: rc, r0: 0.07, r1: 0.022, res_u: 8, res_v: 6)
+    };
+
+    limbs = range(0, 4) |>> fn(i: int) -> Surface {
+        az = i * (2.0 * pi / 4.0) + (rand(t_seed, i, 20, 0) - 0.5) * 0.45;
+        pitch = 0.45 + rand(t_seed, i, 21, 0) * 0.25;
+        lf = twist_frame(trunk_top, az);
+        b = build_branch(t_seed, depth: 2, id: i + 1, length: 0.90, r0: 0.09, r1: 0.05, leaf: leaf);
+        b |> rotate_x(pitch) |> place(on: lf)
+    };
+
+    leader = build_branch(t_seed, depth: 2, id: 9, length: 1.00, r0: 0.09, r1: 0.045, leaf: leaf)
+        |> place(on: trunk_top);
+
+    combine([trunk, combine(props), combine(limbs), leader])
+}
+
+// --- Pneumatophores & Propagules ---
+fn pneumatophore_field(seed: int, mask: int, count: int, apothem: float) -> Surface {
+    golden = 2.39996323;
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / (count * 1.0);
+        r_dist = 0.35 + (apothem * 1.06) * sqrt(frac);
+        ang = i * golden + (rand(seed, i, 30, 0) - 0.5) * 0.4;
+        bx = cos(ang) * r_dist;
+        bz = sin(ang) * r_dist;
+        hn = hex_norm(bx, bz, apothem);
+        by = mudbank_height(bx, bz, mask, apothem);
+
+        if hn > 0.90 || by < -0.15 {
+            combine([])
+        } else {
+            h = 0.28 + rand(seed, i, 33, 0) * 0.46;
+            lean_x = (rand(seed, i, 34, 0) - 0.5) * 0.07;
+            lean_z = (rand(seed, i, 35, 0) - 0.5) * 0.07;
+            c = spline([
+                (x: bx, y: by - 0.05, z: bz),
+                (x: bx + lean_x * 0.5, y: by + h * 0.5, z: bz + lean_z * 0.5),
+                (x: bx + lean_x, y: by + h, z: bz + lean_z),
+            ]);
+            gridmesh(res_u: 5, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+                f = eval_frame(c, u);
+                theta = v * 2.0 * pi;
+                rad = lerp(0.032, 0.013, u) * smoothstep(1.0, 0.85, u);
+                offset = add3(
+                    scale3(f.normal, cos(theta) * rad),
+                    scale3(f.binormal, sin(theta) * rad),
+                );
+                (
+                    position: add3(f.position, offset),
+                    color: (
+                        r: lerp(0.22, 0.42, u),
+                        g: lerp(0.19, 0.36, u),
+                        b: lerp(0.14, 0.28, u),
+                    ),
+                )
+            })
+        }
+    };
+    combine(roots) |> material(roughness: 0.80, metallic: 0.0)
+}
+
+fn propagule_sprout() -> Surface {
+    gridmesh(res_u: 8, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = 0.028 * sin(clamp(u * 0.8 + 0.15, 0.0, 1.0) * pi) * smoothstep(1.0, 0.88, u);
+        (
+            position: (x: cos(theta) * r, y: u * 0.42, z: sin(theta) * r),
+            color: (
+                r: lerp(0.14, 0.10, u),
+                g: lerp(0.12, 0.28, u),
+                b: lerp(0.06, 0.07, u),
+            ),
+        )
+    }) |> material(roughness: 0.60, metallic: 0.0)
+}
+
+// --- Shared Tile Assembly ---
+fn build_tile(seed: int, mask: int) -> Surface {
+    tile_seed = seed + mask * 101;
+    apothem = APOTHEM;
+
+    mud_top = hex_mud_top(seed: tile_seed, mask: mask, apothem: apothem);
+    skirt = hex_skirt(mask: mask, apothem: apothem);
+    water = if mask == 0 { combine([]) } else { hex_water(mask: mask, apothem: apothem) };
+    leaf = mangrove_leaf(length: 0.36, half_width: 0.12);
+
+    // Place mangrove trees strictly inside dry mudbanks (hn < 0.82, py > 0.07)
+    golden = 2.39996323;
+    grove = range(0, 22) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 22.0;
+        dist = 1.0 + (apothem * 0.84) * sqrt(frac);
+        ang = i * golden + (rand(tile_seed, i, 40, 0) - 0.5) * 0.35;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mudbank_height(px, pz, mask, apothem);
+
+        if hn > 0.82 || py < 0.07 {
+            combine([])
+        } else {
+            rim_taper = if hn > 0.72 { 0.70 } else { 1.0 };
+            scl = (0.70 + rand(tile_seed, i, 41, 0) * 0.38) * rim_taper;
+            yaw = rand(tile_seed, i, 42, 0) * 2.0 * pi;
+            tree = mangrove_tree(seed: tile_seed, tree_idx: i, leaf: leaf);
+            place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+        }
+    };
+
+    corner_grove = if edge_count(mask) >= 5 {
+        range(0, 6) |>> fn(i: int) -> Surface {
+            ang = (i + 0.5) * (pi / 3.0) + (rand(tile_seed, i, 50, 0) - 0.5) * 0.06;
+            dist = apothem * (0.88 + rand(tile_seed, i, 51, 0) * 0.05);
+            px = cos(ang) * dist;
+            pz = sin(ang) * dist;
+            py = mudbank_height(px, pz, mask, apothem);
+            if py < 0.10 {
+                combine([])
+            } else {
+                scl = 0.52 + rand(tile_seed, i, 52, 0) * 0.16;
+                yaw = rand(tile_seed, i, 53, 0) * 2.0 * pi;
+                tree = mangrove_tree(seed: tile_seed, tree_idx: i + 30, leaf: leaf);
+                place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+            }
+        }
+    } else {
+        []
+    };
+
+    sprout = propagule_sprout();
+    propagules = range(0, 20) |>> fn(i: int) -> Surface {
+        ang = i * golden + 0.9;
+        dist = 0.7 + rand(tile_seed, i, 60, 0) * (apothem * 0.86);
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mudbank_height(px, pz, mask, apothem);
+        if hn < 0.88 && py > -0.08 && py < 0.16 {
+            place(model: sprout, on: ground_frame(px, py - 0.03, pz, yaw: ang, scl: 0.9))
+        } else {
+            combine([])
+        }
+    };
+
+    combine([
+        mud_top,
+        skirt,
+        water,
+        combine(grove),
+        combine(corner_grove),
+        pneumatophore_field(seed: tile_seed, mask: mask, count: 160, apothem: apothem),
+        combine(propagules),
+    ])
+}

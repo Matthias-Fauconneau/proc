@@ -1,0 +1,2 @@
+// Mangrove river hex tile: 4 skewed edges {0, 1, 2, 4}
+fn main(seed: int) -> Surface = build_tile(seed: seed, mask: 23);

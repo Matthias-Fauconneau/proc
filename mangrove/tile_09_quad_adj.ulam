@@ -1,0 +1,2 @@
+// Mangrove river hex tile: 4 adjacent edges {0, 1, 2, 3}
+fn main(seed: int) -> Surface = build_tile(seed: seed, mask: 15);
