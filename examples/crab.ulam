@@ -1,0 +1,528 @@
+// Procedural Red Rock Crab
+// Features a scalloped-margin carapace with cardiac/cervical grooves,
+// stalked glossy eyes, articulated chelipeds (pincers with serrated teeth),
+// and four pairs of jointed walking legs resting on the ground plane.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn bump(x: float, center: float, width: float) -> float {
+    d = (x - center) / width;
+    exp(-d * d)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn upright_frame(curve: Spline, t: float) -> Frame {
+    f = eval_frame(curve, t);
+    world_up = (x: 0.0, y: 1.0, z: 0.0);
+    // Fallback if tangent is nearly vertical
+    ref_up = if abs(dot3(f.tangent, world_up)) > 0.95 {
+        (x: 0.0, y: 0.0, z: 1.0)
+    } else {
+        world_up
+    };
+    side = norm3(cross3(f.tangent, ref_up));
+    up = norm3(cross3(side, f.tangent));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: side,
+        binormal: up,
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    )
+}
+
+// --- Shell Color Palette (Linear RGB) ---
+fn shell_color(x: float, y: float, z: float, groove: float, seed: int) -> Color {
+    w = worley(seed, x * 6.5, y * 6.5, z * 6.5);
+    mottle = smoothstep(0.15, 0.65, w.d1);
+    speckle = smoothstep(0.84, 0.97, w.hash) * exp(-22.0 * w.d1 * w.d1);
+
+    // Rich crimson-vermilion to burnt-orange mottling (linear RGB)
+    base_r = lerp(0.20, 0.56, mottle);
+    base_g = lerp(0.02, 0.085, mottle);
+    base_b = lerp(0.008, 0.016, mottle);
+
+    // Subtle pale cream speckles
+    r = lerp(base_r, 0.58, speckle * 0.55);
+    g = lerp(base_g, 0.32, speckle * 0.55);
+    b = lerp(base_b, 0.14, speckle * 0.55);
+
+    // Darken in anatomical grooves
+    shade = lerp(1.0, 0.48, groove);
+    (r: r * shade, g: g * shade, b: b * shade)
+}
+
+// --- Carapace (Dorsal Shell + Ventral Sternum) ---
+fn carapace(seed: int) -> Surface {
+    // Dorsal carapace
+    dorsal = gridmesh(res_u: 64, res_v: 64, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        r2 = dx * dx + dz * dz;
+        r = sqrt(r2);
+        inv_r = if r > 0.000001 { 1.0 / r } else { 0.0 };
+        ct = if r > 0.000001 { dx * inv_r } else { 1.0 };
+        st = if r > 0.000001 { dz * inv_r } else { 0.0 };
+
+        // Crab planform: broad front-mid, tapering toward rear, slight orbital notches at front
+        rear_taper = 1.0 - 0.30 * smoothstep(0.0, -0.95, st);
+        front_round = 1.0 - 0.06 * smoothstep(0.65, 1.0, st);
+        // Subtle orbital indentation around |ct| ~ 0.22 at front
+        orbital = 1.0 - 0.055 * exp(-85.0 * (abs(ct) - 0.23) * (abs(ct) - 0.23)) * smoothstep(0.70, 0.98, st);
+
+        // Anterolateral scalloped teeth along the front-side rim (6 teeth per side)
+        tooth_band = smoothstep(-0.15, 0.15, st) * (1.0 - smoothstep(0.68, 0.88, st)) * smoothstep(0.78, 0.98, r);
+        tooth_wave = 0.5 + 0.5 * cos(st * 28.0);
+        scallop = 1.0 + 0.048 * tooth_band * tooth_wave;
+
+        x = dx * 1.28 * rear_taper * front_round * orbital * scallop;
+        z = dz * 0.90 * rear_taper * front_round * orbital * scallop;
+
+        // Dome profile with subtle branchial lobes & H-shaped cervical/cardiac groove
+        dome = sqrt(max_f(0.0, 1.0 - r2 * 0.92));
+        branchial_lobe = 0.045 * exp(-3.5 * (abs(x) - 0.52) * (abs(x) - 0.52) - 4.5 * (z - 0.08) * (z - 0.08));
+        cardiac_lobe = 0.035 * exp(-10.0 * x * x - 8.0 * (z + 0.18) * (z + 0.18));
+
+        // H-groove indentation
+        h_bar = exp(-85.0 * (z + 0.02) * (z + 0.02)) * exp(-8.0 * x * x);
+        h_sides = exp(-75.0 * (abs(x) - 0.24 - 0.12 * z) * (abs(x) - 0.24 - 0.12 * z)) * smoothstep(-0.45, -0.15, z) * (1.0 - smoothstep(0.25, 0.50, z));
+        groove = clamp(h_bar * 0.75 + h_sides * 0.85, 0.0, 1.0);
+
+        // Micro-granules on shell surface
+        w_gran = worley(seed + 7, x * 14.0, z * 14.0);
+        granule = 0.012 * (1.0 - smoothstep(0.0, 0.45, w_gran.d1)) * (1.0 - r2 * 0.5);
+
+        // Overhanging rim lip
+        rim_flare = 0.02 * smoothstep(0.80, 0.94, r) - 0.05 * smoothstep(0.93, 1.0, r);
+
+        y = 0.62 + 0.44 * dome + branchial_lobe + cardiac_lobe + granule + rim_flare - 0.045 * groove;
+
+        col = shell_color(x, y, z, groove, seed);
+        // Slightly brighter orange-coral along the serrated rim teeth
+        rim_glow = smoothstep(0.82, 0.98, r);
+        col_r = lerp(col.r, min_f(0.82, col.r * 1.25 + 0.08), rim_glow * 0.55);
+        col_g = lerp(col.g, col.g * 1.35 + 0.03, rim_glow * 0.55);
+        col_b = col.b;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (r: col_r, g: col_g, b: col_b),
+        )
+    });
+
+    // Ventral sternum / underside (warm cream-sand)
+    ventral = gridmesh(res_u: 36, res_v: 36, tex_res: 64, eval_point: fn(u: float, v: float) -> Vertex {
+        sx = (u - 0.5) * 2.0;
+        sz = (v - 0.5) * 2.0;
+        dx = sx * sqrt(max_f(0.0, 1.0 - 0.5 * sz * sz));
+        dz = sz * sqrt(max_f(0.0, 1.0 - 0.5 * sx * sx));
+
+        r2 = dx * dx + dz * dz;
+        r = sqrt(r2);
+        inv_r = if r > 0.000001 { 1.0 / r } else { 0.0 };
+        st = if r > 0.000001 { dz * inv_r } else { 0.0 };
+
+        rear_taper = 1.0 - 0.30 * smoothstep(0.0, -0.95, st);
+        x = dx * 1.18 * rear_taper;
+        z = dz * 0.84 * rear_taper;
+
+        bowl = sqrt(max_f(0.0, 1.0 - r2 * 0.95));
+        // Subtle sternal plate segments
+        plate_seam = exp(-120.0 * sin(z * 11.0) * sin(z * 11.0)) * (1.0 - smoothstep(0.55, 0.85, r));
+        y = 0.60 - 0.24 * bowl + 0.008 * plate_seam;
+
+        // Pale cream-ochre underside transitioning to coral near rim
+        rim_t = smoothstep(0.68, 0.98, r);
+        col_r = lerp(0.58, 0.52, rim_t) * (1.0 - 0.12 * plate_seam);
+        col_g = lerp(0.42, 0.14, rim_t) * (1.0 - 0.12 * plate_seam);
+        col_b = lerp(0.24, 0.05, rim_t) * (1.0 - 0.12 * plate_seam);
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (r: col_r, g: col_g, b: col_b),
+        )
+    });
+
+    combine([
+        material(dorsal, roughness: 0.26, metallic: 0.02),
+        material(ventral, roughness: 0.45, metallic: 0.0),
+    ])
+}
+
+// --- Stalked Eyes & Antennules ---
+fn eye_assembly(side: float) -> Surface {
+    // Eyestalk
+    stalk = gridmesh(res_u: 10, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = 0.036 * (1.0 - 0.22 * u);
+        lx = cos(theta) * r;
+        lz = sin(theta) * r;
+
+        cx = side * (0.24 + u * 0.06);
+        cy = 0.72 + u * 0.11;
+        cz = 0.78 + u * 0.12;
+
+        (
+            position: (x: cx + lx, y: cy + lz * 0.5, z: cz + lz * 0.85),
+            color: (r: 0.48, g: 0.12, b: 0.03),
+        )
+    });
+
+    // Glossy black cornea sphere
+    cornea = gridmesh(res_u: 14, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = u * pi;
+        theta = v * 2.0 * pi;
+        rad = 0.048;
+        sx = sin(phi) * cos(theta) * rad;
+        sy = cos(phi) * rad;
+        sz = sin(phi) * sin(theta) * rad;
+
+        (
+            position: (x: side * 0.30 + sx, y: 0.84 + sy, z: 0.91 + sz),
+            color: (r: 0.015, g: 0.015, b: 0.02),
+        )
+    });
+
+    // Small antennule feeler near center rostrum
+    antenna = gridmesh(res_u: 12, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = 0.014 * (1.0 - 0.82 * u);
+        ax = side * (0.06 + u * 0.12) + cos(theta) * r;
+        ay = 0.67 + sin(u * 2.2) * 0.035 + sin(theta) * r;
+        az = 0.86 + u * 0.18;
+        (
+            position: (x: ax, y: ay, z: az),
+            color: (r: 0.42, g: 0.09, b: 0.02),
+        )
+    });
+
+    combine([
+        material(stalk, roughness: 0.30, metallic: 0.0),
+        material(cornea, roughness: 0.06, metallic: 0.05),
+        material(antenna, roughness: 0.35, metallic: 0.0),
+    ])
+}
+
+// --- Articulated Tube Sweep along a Spline ---
+fn crab_limb_tube(
+    curve: Spline,
+    res_u: int,
+    res_v: int,
+    rx_fn: fn(float) -> float,
+    rz_fn: fn(float) -> float,
+    col_fn: fn(float, float) -> Color
+) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = upright_frame(curve, u);
+        theta = v * 2.0 * pi;
+        rx = rx_fn(u);
+        rz = rz_fn(u);
+
+        // Subtle longitudinal ridge along outer/upper face
+        ridge = 1.0 + 0.06 * cos(theta * 3.0) * smoothstep(0.05, 0.25, u) * (1.0 - smoothstep(0.80, 0.98, u));
+        lx = cos(theta) * rx * ridge;
+        lz = sin(theta) * rz * ridge;
+
+        pos = add3(
+            f.position,
+            add3(scale3(f.normal, lx), scale3(f.binormal, lz)),
+        );
+        col = col_fn(u, sin(theta));
+        (position: pos, color: col)
+    })
+}
+
+// --- Walking Leg (4 joints arching outward & down to y = 0.0) ---
+fn walking_leg(
+    side: float,
+    hip: Vec3,
+    knee: Vec3,
+    ankle: Vec3,
+    foot: Vec3,
+    base_rad: float,
+    seed: int
+) -> Surface {
+    leg_curve = spline([hip, knee, ankle, foot]);
+
+    tube = crab_limb_tube(
+        curve: leg_curve,
+        res_u: 36,
+        res_v: 16,
+        rx_fn: fn(u: float) -> float {
+            // Pinch at joints (u ~ 0.33, 0.66) and taper smoothly to dactyl tip
+            j1 = 1.0 - 0.24 * exp(-140.0 * (u - 0.33) * (u - 0.33));
+            j2 = 1.0 - 0.24 * exp(-140.0 * (u - 0.67) * (u - 0.67));
+            taper = (1.0 - 0.32 * u) * (1.0 - smoothstep(0.72, 1.0, u) * 0.92);
+            base_rad * j1 * j2 * taper * 0.85
+        },
+        rz_fn: fn(u: float) -> float {
+            j1 = 1.0 - 0.24 * exp(-140.0 * (u - 0.33) * (u - 0.33));
+            j2 = 1.0 - 0.24 * exp(-140.0 * (u - 0.67) * (u - 0.67));
+            taper = (1.0 - 0.32 * u) * (1.0 - smoothstep(0.72, 1.0, u) * 0.92);
+            // Slightly deeper vertically than wide (crab legs are compressed front-to-back)
+            base_rad * j1 * j2 * taper * 1.15
+        },
+        col_fn: fn(u: float, up_factor: float) -> Color {
+            // Joint ring darkening
+            joint_dark = exp(-160.0 * (u - 0.33) * (u - 0.33)) + exp(-160.0 * (u - 0.67) * (u - 0.67));
+            tip_dark = smoothstep(0.84, 0.98, u);
+
+            // Dorsal crimson-orange, ventral paler cream-orange
+            top_mix = smoothstep(-0.3, 0.6, up_factor);
+            r = lerp(0.56, 0.64, top_mix) + 0.04 * rand(seed, int(u * 20.0), 0, 0);
+            g = lerp(0.28, 0.08, top_mix);
+            b = lerp(0.12, 0.02, top_mix);
+
+            // Darken joints and blacken claw tip
+            j_shade = 1.0 - 0.35 * clamp(joint_dark, 0.0, 1.0);
+            r = lerp(r * j_shade, 0.05, tip_dark);
+            g = lerp(g * j_shade, 0.03, tip_dark);
+            b = lerp(b * j_shade, 0.02, tip_dark);
+            (r: r, g: g, b: b)
+        },
+    );
+
+    material(tube, roughness: 0.32, metallic: 0.02)
+}
+
+// --- Cheliped (Front Arm + Plump Palm + Fixed Finger + Movable Dactylus Pincer) ---
+fn cheliped(side: float, size_scale: float, seed: int) -> Surface {
+    // 1. Arm (merus + carpus) emerging from front-side thorax and curving forward
+    arm_curve = spline([
+        (x: side * 0.72, y: 0.48, z: 0.50),
+        (x: side * 1.24, y: 0.52, z: 0.72),
+        (x: side * 1.38, y: 0.56, z: 1.06),
+        (x: side * 1.18, y: 0.52, z: 1.28),
+    ]);
+
+    arm = crab_limb_tube(
+        curve: arm_curve,
+        res_u: 28,
+        res_v: 16,
+        rx_fn: fn(u: float) -> float {
+            joint = 1.0 - 0.24 * exp(-150.0 * (u - 0.48) * (u - 0.48));
+            bulge = 1.0 + 0.25 * exp(-18.0 * (u - 0.72) * (u - 0.72));
+            wrist_taper = 1.0 - 0.28 * smoothstep(0.82, 1.0, u);
+            0.13 * size_scale * joint * bulge * wrist_taper
+        },
+        rz_fn: fn(u: float) -> float {
+            joint = 1.0 - 0.24 * exp(-150.0 * (u - 0.48) * (u - 0.48));
+            bulge = 1.0 + 0.30 * exp(-18.0 * (u - 0.72) * (u - 0.72));
+            wrist_taper = 1.0 - 0.28 * smoothstep(0.82, 1.0, u);
+            0.15 * size_scale * joint * bulge * wrist_taper
+        },
+        col_fn: fn(u: float, up_factor: float) -> Color {
+            top_mix = smoothstep(-0.3, 0.6, up_factor);
+            joint = exp(-150.0 * (u - 0.48) * (u - 0.48));
+            r = lerp(0.50, 0.60, top_mix) * (1.0 - 0.30 * joint);
+            g = lerp(0.22, 0.06, top_mix) * (1.0 - 0.30 * joint);
+            b = lerp(0.09, 0.015, top_mix) * (1.0 - 0.30 * joint);
+            (r: r, g: g, b: b)
+        },
+    );
+
+    // 2. Palm (propodus) + lower fixed finger curving inward in front of the face
+    palm_curve = spline([
+        (x: side * 1.24, y: 0.52, z: 1.20),
+        (x: side * 0.96, y: 0.46, z: 1.48),
+        (x: side * 0.56, y: 0.38, z: 1.56),
+        (x: side * 0.24, y: 0.40, z: 1.44),
+    ]);
+
+    palm = crab_limb_tube(
+        curve: palm_curve,
+        res_u: 32,
+        res_v: 18,
+        rx_fn: fn(u: float) -> float {
+            // Smooth wrist entry, plump palm (u ~ 0.32), tapering along the fixed finger
+            palm_profile = smoothstep(0.0, 0.32, u) * (1.0 - smoothstep(0.40, 0.95, u));
+            tip_taper = 1.0 - smoothstep(0.84, 1.0, u) * 0.94;
+            (0.08 + 0.16 * palm_profile) * size_scale * tip_taper
+        },
+        rz_fn: fn(u: float) -> float {
+            // Taller vertically to form the classic stout crab claw silhouette
+            palm_profile = smoothstep(0.0, 0.32, u) * (1.0 - smoothstep(0.40, 0.95, u));
+            tip_taper = 1.0 - smoothstep(0.84, 1.0, u) * 0.94;
+            // Subtle molar teeth bumps on upper edge of fixed finger
+            teeth = 1.0 + 0.12 * smoothstep(0.50, 0.85, u) * (0.5 + 0.5 * sin(u * 45.0));
+            (0.095 + 0.24 * palm_profile) * size_scale * tip_taper * teeth
+        },
+        col_fn: fn(u: float, up_factor: float) -> Color {
+            top_mix = smoothstep(-0.35, 0.55, up_factor);
+            tip_black = smoothstep(0.62, 0.88, u);
+            // White/cream inner teeth zone near u in [0.52, 0.72] on upper face
+            tooth_white = smoothstep(0.50, 0.58, u) * (1.0 - smoothstep(0.68, 0.78, u)) * smoothstep(0.35, 0.85, up_factor);
+
+            r = lerp(0.54, 0.64, top_mix);
+            g = lerp(0.28, 0.075, top_mix);
+            b = lerp(0.12, 0.018, top_mix);
+
+            r = lerp(r, 0.72, tooth_white);
+            g = lerp(g, 0.65, tooth_white);
+            b = lerp(b, 0.52, tooth_white);
+
+            r = lerp(r, 0.03, tip_black);
+            g = lerp(g, 0.025, tip_black);
+            b = lerp(b, 0.025, tip_black);
+            (r: r, g: g, b: b)
+        },
+    );
+
+    // 3. Movable upper finger (dactylus) hinged on upper palm, slightly open for clear pincer silhouette
+    dactyl_curve = spline([
+        (x: side * 0.82, y: 0.64, z: 1.44),
+        (x: side * 0.60, y: 0.71, z: 1.54),
+        (x: side * 0.36, y: 0.67, z: 1.53),
+        (x: side * 0.22, y: 0.56, z: 1.44),
+    ]);
+
+    dactyl = crab_limb_tube(
+        curve: dactyl_curve,
+        res_u: 24,
+        res_v: 14,
+        rx_fn: fn(u: float) -> float {
+            taper = (1.0 - 0.40 * u) * (1.0 - smoothstep(0.84, 1.0, u) * 0.94);
+            0.095 * size_scale * taper
+        },
+        rz_fn: fn(u: float) -> float {
+            taper = (1.0 - 0.35 * u) * (1.0 - smoothstep(0.84, 1.0, u) * 0.94);
+            0.125 * size_scale * taper
+        },
+        col_fn: fn(u: float, up_factor: float) -> Color {
+            tip_black = smoothstep(0.45, 0.82, u);
+            r = lerp(0.68, 0.03, tip_black);
+            g = lerp(0.11, 0.025, tip_black);
+            b = lerp(0.02, 0.025, tip_black);
+            (r: r, g: g, b: b)
+        },
+    );
+
+    combine([
+        material(arm, roughness: 0.28, metallic: 0.02),
+        material(palm, roughness: 0.24, metallic: 0.02),
+        material(dactyl, roughness: 0.22, metallic: 0.02),
+    ])
+}
+
+// --- Full Pair-Symmetric Walking Legs ---
+fn walking_legs_side(side: float, seed: int) -> Surface {
+    // Leg 1 (anterior walking leg)
+    leg1 = walking_leg(
+        side: side,
+        hip: (x: side * 0.96, y: 0.46, z: 0.32),
+        knee: (x: side * 1.62, y: 0.72, z: 0.56),
+        ankle: (x: side * 2.04, y: 0.42, z: 0.68),
+        foot: (x: side * 2.18, y: 0.0, z: 0.76),
+        base_rad: 0.115,
+        seed: seed + 11,
+    );
+
+    // Leg 2 (mid-anterior walking leg, longest)
+    leg2 = walking_leg(
+        side: side,
+        hip: (x: side * 0.98, y: 0.45, z: 0.04),
+        knee: (x: side * 1.72, y: 0.75, z: 0.12),
+        ankle: (x: side * 2.18, y: 0.44, z: 0.14),
+        foot: (x: side * 2.34, y: 0.0, z: 0.14),
+        base_rad: 0.120,
+        seed: seed + 23,
+    );
+
+    // Leg 3 (mid-posterior walking leg)
+    leg3 = walking_leg(
+        side: side,
+        hip: (x: side * 0.90, y: 0.45, z: -0.24),
+        knee: (x: side * 1.62, y: 0.72, z: -0.36),
+        ankle: (x: side * 2.04, y: 0.42, z: -0.46),
+        foot: (x: side * 2.18, y: 0.0, z: -0.56),
+        base_rad: 0.110,
+        seed: seed + 37,
+    );
+
+    // Leg 4 (posterior smaller leg)
+    leg4 = walking_leg(
+        side: side,
+        hip: (x: side * 0.74, y: 0.45, z: -0.50),
+        knee: (x: side * 1.34, y: 0.66, z: -0.78),
+        ankle: (x: side * 1.66, y: 0.38, z: -0.96),
+        foot: (x: side * 1.76, y: 0.0, z: -1.10),
+        base_rad: 0.095,
+        seed: seed + 53,
+    );
+
+    combine([leg1, leg2, leg3, leg4])
+}
+
+// --- Main Entry Point ---
+fn main(seed: int) -> Surface {
+    body = carapace(seed);
+
+    left_eye = eye_assembly(side: -1.0);
+    right_eye = eye_assembly(side: 1.0);
+
+    // Subtle natural asymmetry: right crusher claw slightly larger than left cutter claw
+    left_claw = cheliped(side: -1.0, size_scale: 0.96, seed: seed + 101);
+    right_claw = cheliped(side: 1.0, size_scale: 1.05, seed: seed + 202);
+
+    left_legs = walking_legs_side(side: -1.0, seed: seed + 301);
+    right_legs = walking_legs_side(side: 1.0, seed: seed + 401);
+
+    combine([
+        body,
+        left_eye,
+        right_eye,
+        left_claw,
+        right_claw,
+        left_legs,
+        right_legs,
+    ])
+}
