@@ -1,0 +1,279 @@
+// Procedural Three-Tiered Japanese Pagoda on a Mossy Rock Outcrop
+// Demonstrates swept curved eaves with upturned corners, ribbed roof tiles,
+// vermilion timber framing, bronze sorin spire, and Worley-sculpted stonework.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: (x: x, y: y, z: z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+// --- Mossy Rock Outcrop & Stone Foundation ---
+fn rock_base(seed: int) -> Surface {
+    rock = gridmesh(res_u: 64, res_v: 36, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        lobe = 1.0 + 0.14 * sin(theta * 3.0 + 0.4) + 0.08 * cos(theta * 5.0 - 0.9);
+        r = v * 4.5 * lobe;
+        px = cos(theta) * r;
+        pz = sin(theta) * r;
+
+        cell = worley(seed + 19, px * 1.1, 0.0, pz * 1.1);
+        crag = (0.28 * (1.0 - cell.edge) + 0.10 * sin(px * 2.4 + pz * 1.9)) * smoothstep(0.35, 0.85, v);
+        plateau = (1.0 - smoothstep(0.55, 1.0, v)) * 1.15 - 0.85;
+        py = lerp(0.28, plateau + crag, smoothstep(0.52, 0.78, v)) - 0.35 * smoothstep(0.88, 1.0, v);
+
+        moss = smoothstep(0.38, 0.72, sin(px * 1.5 + pz * 1.3) * 0.5 + 0.5) * smoothstep(0.25, 0.65, py + 0.4);
+        col_r = lerp(0.30, 0.22, moss) + 0.05 * cell.edge;
+        col_g = lerp(0.31, 0.40, moss) + 0.05 * cell.edge;
+        col_b = lerp(0.33, 0.20, moss) + 0.04 * cell.edge;
+
+        (position: v3(px, py, pz), color: rgb(col_r, col_g, col_b))
+    }) |> material(roughness: 0.88, metallic: 0.0);
+
+    // Stepped granite foundation plinth
+    stone = rgb(0.56, 0.55, 0.52);
+    plinth_1 = box_mesh(-2.35, 2.35, 0.22, 0.56, -2.35, 2.35, stone) |> material(roughness: 0.85, metallic: 0.0);
+    plinth_2 = box_mesh(-2.10, 2.10, 0.56, 0.82, -2.10, 2.10, rgb(0.62, 0.61, 0.58)) |> material(roughness: 0.85, metallic: 0.0);
+
+    // Front stone stairs (+Z)
+    s1 = box_mesh(-0.75, 0.75, 0.22, 0.42, 2.35, 2.85, stone);
+    s2 = box_mesh(-0.75, 0.75, 0.42, 0.62, 2.10, 2.60, stone);
+    s3 = box_mesh(-0.75, 0.75, 0.62, 0.82, 1.85, 2.35, stone);
+    stairs = combine([s1, s2, s3]) |> material(roughness: 0.86, metallic: 0.0);
+
+    // Traditional stone lantern (Toro) on front-right
+    lx = 2.65;
+    lz = 2.10;
+    lantern = combine([
+        cyl_y(lx, 0.20, 0.35, lz, 0.28, 0.24, 8, stone),
+        cyl_y(lx, 0.35, 0.92, lz, 0.11, 0.10, 8, stone),
+        box_mesh(lx - 0.18, lx + 0.18, 0.92, 1.04, lz - 0.18, lz + 0.18, stone),
+        box_mesh(lx - 0.12, lx + 0.12, 1.04, 1.24, lz - 0.12, lz + 0.12, rgb(0.95, 0.78, 0.38)),
+        cyl_y(lx, 1.24, 1.44, lz, 0.32, 0.04, 6, stone),
+        cyl_y(lx, 1.44, 1.54, lz, 0.06, 0.01, 10, stone),
+    ]) |> material(roughness: 0.84, metallic: 0.0);
+
+    combine([rock, plinth_1, plinth_2, stairs, lantern])
+}
+
+// --- Curved Pagoda Roof with Ribbed Tiles & Upturned Eaves ---
+fn pagoda_roof(y_base: float, inner_r: float, eave_r: float, height: float) -> Surface {
+    tile_dark  = rgb(0.14, 0.17, 0.22);
+    tile_light = rgb(0.22, 0.26, 0.33);
+    wood_eave  = rgb(0.42, 0.18, 0.10);
+
+    // 4 quadrants of a square hipped roof with concave sag and upturned corner sori
+    sides = range(0, 4) |>> fn(side: int) -> Surface {
+        rot = side * (pi * 0.5);
+        cr = cos(rot);
+        sr = sin(rot);
+
+        gridmesh(res_u: 28, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
+            // u in [0, 1] across side (-1..+1), v in [0, 1] from peak/inner to outer eave
+            s = u * 2.0 - 1.0;
+            r_span = lerp(inner_r, eave_r, v);
+            lx = s * r_span;
+            lz = r_span;
+
+            // Concave roof profile + upward corner flare (sori)
+            slope = (1.0 - v) * (1.0 - v);
+            corner_lift = 0.34 * height * (s * s) * (v * v * v);
+            y = y_base + height * slope + corner_lift;
+
+            // Ribbed ceramic roof tiles (kawara) running down the slope
+            rib = 0.028 * max_f(0.0, sin(s * 14.0 * pi)) * smoothstep(0.05, 0.20, v);
+            // Diagonal hip ridge raised along |s| ~ 1
+            hip = 0.055 * smoothstep(0.92, 1.0, abs(s));
+
+            wx = lx * cr - lz * sr;
+            wz = lx * sr + lz * cr;
+
+            shade = clamp(0.35 + 0.55 * max_f(0.0, sin(s * 14.0 * pi)) + 0.35 * smoothstep(0.92, 1.0, abs(s)), 0.0, 1.0);
+            col = rgb(
+                lerp(tile_dark.r, tile_light.r, shade),
+                lerp(tile_dark.g, tile_light.g, shade),
+                lerp(tile_dark.b, tile_light.b, shade),
+            );
+            (position: v3(wx, y + rib + hip, wz), color: col)
+        })
+    };
+
+    // Wooden eave soffit trim underneath
+    soffit = box_mesh(-eave_r * 0.72, eave_r * 0.72, y_base - 0.06, y_base, -eave_r * 0.72, eave_r * 0.72, wood_eave)
+        |> material(roughness: 0.72, metallic: 0.0);
+
+    combine([combine(sides) |> material(roughness: 0.34, metallic: 0.05), soffit])
+}
+
+// --- Single Pagoda Story (Columns, Shikkui Walls, Balcony & Roof) ---
+fn pagoda_story(y0: float, story_h: float, half_w: float, eave_r: float, roof_h: float, top_r: float) -> Surface {
+    vermilion = rgb(0.76, 0.16, 0.11);
+    plaster   = rgb(0.90, 0.88, 0.83);
+    dark_wood = rgb(0.20, 0.12, 0.08);
+    gold      = rgb(0.88, 0.70, 0.24);
+
+    y1 = y0 + story_h;
+
+    // Recessed cream plaster core
+    core = box_mesh(-half_w * 0.88, half_w * 0.88, y0, y1, -half_w * 0.88, half_w * 0.88, plaster)
+        |> material(roughness: 0.82, metallic: 0.0);
+
+    // Dark timber horizontal beams & lattice window bands
+    beam_bot = box_mesh(-half_w * 0.96, half_w * 0.96, y0, y0 + 0.10, -half_w * 0.96, half_w * 0.96, dark_wood);
+    beam_top = box_mesh(-half_w * 1.02, half_w * 1.02, y1 - 0.12, y1, -half_w * 1.02, half_w * 1.02, vermilion);
+    win_band = box_mesh(-half_w * 0.90, half_w * 0.90, y0 + story_h * 0.42, y0 + story_h * 0.78, -half_w * 0.90, half_w * 0.90, dark_wood);
+
+    // 4 corner + 8 intermediate vermilion columns
+    col_r = 0.075 * (half_w / 1.5);
+    cols = combine([
+        cyl_y(-half_w * 0.92, y0, y1, -half_w * 0.92, col_r, col_r, 14, vermilion),
+        cyl_y( half_w * 0.92, y0, y1, -half_w * 0.92, col_r, col_r, 14, vermilion),
+        cyl_y(-half_w * 0.92, y0, y1,  half_w * 0.92, col_r, col_r, 14, vermilion),
+        cyl_y( half_w * 0.92, y0, y1,  half_w * 0.92, col_r, col_r, 14, vermilion),
+        cyl_y(0.0, y0, y1, -half_w * 0.92, col_r * 0.85, col_r * 0.85, 12, vermilion),
+        cyl_y(0.0, y0, y1,  half_w * 0.92, col_r * 0.85, col_r * 0.85, 12, vermilion),
+        cyl_y(-half_w * 0.92, y0, y1, 0.0, col_r * 0.85, col_r * 0.85, 12, vermilion),
+        cyl_y( half_w * 0.92, y0, y1, 0.0, col_r * 0.85, col_r * 0.85, 12, vermilion),
+    ]);
+
+    // Wrap-around vermilion balcony railing with brass giboshi corner finials
+    bal_r = half_w * 1.18;
+    bal_h = y0 + 0.34;
+    rail_t = 0.05;
+    balcony = combine([
+        box_mesh(-bal_r, bal_r, y0 - 0.04, y0 + 0.04, -bal_r, bal_r, dark_wood),
+        box_mesh(-bal_r, bal_r, bal_h - rail_t, bal_h,  bal_r - rail_t, bal_r + rail_t, vermilion),
+        box_mesh(-bal_r, bal_r, bal_h - rail_t, bal_h, -bal_r - rail_t, -bal_r + rail_t, vermilion),
+        box_mesh( bal_r - rail_t, bal_r + rail_t, bal_h - rail_t, bal_h, -bal_r, bal_r, vermilion),
+        box_mesh(-bal_r - rail_t, -bal_r + rail_t, bal_h - rail_t, bal_h, -bal_r, bal_r, vermilion),
+        cyl_y(-bal_r, y0, bal_h + 0.08, -bal_r, 0.055, 0.055, 10, vermilion),
+        cyl_y( bal_r, y0, bal_h + 0.08, -bal_r, 0.055, 0.055, 10, vermilion),
+        cyl_y(-bal_r, y0, bal_h + 0.08,  bal_r, 0.055, 0.055, 10, vermilion),
+        cyl_y( bal_r, y0, bal_h + 0.08,  bal_r, 0.055, 0.055, 10, vermilion),
+    ]);
+
+    finials = combine([
+        cyl_y(-bal_r, bal_h + 0.08, bal_h + 0.19, -bal_r, 0.06, 0.01, 12, gold),
+        cyl_y( bal_r, bal_h + 0.08, bal_h + 0.19, -bal_r, 0.06, 0.01, 12, gold),
+        cyl_y(-bal_r, bal_h + 0.08, bal_h + 0.19,  bal_r, 0.06, 0.01, 12, gold),
+        cyl_y( bal_r, bal_h + 0.08, bal_h + 0.19,  bal_r, 0.06, 0.01, 12, gold),
+    ]) |> material(roughness: 0.24, metallic: 0.88);
+
+    roof = pagoda_roof(y1 - 0.04, top_r, eave_r, roof_h);
+
+    combine([
+        core,
+        combine([beam_bot, beam_top, win_band, cols, balcony]) |> material(roughness: 0.45, metallic: 0.0),
+        finials,
+        roof,
+    ])
+}
+
+// --- Bronze & Gold Sorin Spire ---
+fn sorin_spire(y_base: float) -> Surface {
+    bronze = rgb(0.78, 0.62, 0.24);
+    gold   = rgb(0.92, 0.76, 0.28);
+
+    roban = box_mesh(-0.28, 0.28, y_base, y_base + 0.22, -0.28, 0.28, bronze);
+    fukubachi = cyl_y(0.0, y_base + 0.22, y_base + 0.40, 0.0, 0.24, 0.14, 24, bronze);
+    shaft = cyl_y(0.0, y_base + 0.40, y_base + 2.25, 0.0, 0.065, 0.04, 16, bronze);
+
+    // 9 sacred rings (Kurin)
+    rings = combine(range(0, 9) |>> fn(i: int) -> Surface {
+        ry = y_base + 0.52 + i * 0.14;
+        rr = 0.16 - i * 0.006;
+        cyl_y(0.0, ry, ry + 0.055, 0.0, rr, rr, 24, gold)
+    });
+
+    // Sacred jewel (Hoju) at the apex
+    hoju = gridmesh(res_u: 18, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        phi = v * pi;
+        theta = u * 2.0 * pi;
+        r = 0.11 * sin(phi);
+        y = y_base + 2.25 + 0.16 * (1.0 - cos(phi));
+        (position: v3(cos(theta) * r, y, sin(theta) * r), color: gold)
+    });
+
+    combine([roban, fukubachi, shaft, rings, hoju]) |> material(roughness: 0.24, metallic: 0.88)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    base = rock_base(seed);
+
+    story_1 = pagoda_story(y0: 0.82, story_h: 1.65, half_w: 1.55, eave_r: 2.60, roof_h: 1.10, top_r: 1.25);
+    story_2 = pagoda_story(y0: 3.12, story_h: 1.45, half_w: 1.25, eave_r: 2.20, roof_h: 1.00, top_r: 0.98);
+    story_3 = pagoda_story(y0: 5.15, story_h: 1.30, half_w: 0.98, eave_r: 1.88, roof_h: 1.05, top_r: 0.16);
+
+    spire = sorin_spire(7.42);
+
+    combine([base, story_1, story_2, story_3, spire])
+}
