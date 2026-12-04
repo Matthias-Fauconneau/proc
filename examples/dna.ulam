@@ -22,17 +22,6 @@ fn smoothstep(edge0: float, edge1: float, x: float) -> float {
 
 fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
 
-fn tilt_pt(p: Vec3) -> Vec3 {
-    // Tilt 38 deg around Z and -18 deg around X so the double-helix wave reads clearly in iso view
-    az = 0.66;
-    ax = -0.31;
-    x1 = p.x * cos(az) - p.y * sin(az);
-    y1 = p.x * sin(az) + p.y * cos(az);
-    y2 = y1 * cos(ax) - p.z * sin(ax);
-    z2 = y1 * sin(ax) + p.z * cos(ax);
-    v3(x1, y2, z2)
-}
-
 fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
 
 fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
@@ -46,7 +35,7 @@ fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int
         phi = v * pi;
         sp = sin(phi);
         (
-            position: tilt_pt(v3(cx + r * sp * cos(theta), cy + r * cos(phi), cz + r * sp * sin(theta))),
+            position: v3(cx + r * sp * cos(theta), cy + r * cos(phi), cz + r * sp * sin(theta)),
             color: col,
         )
     })
@@ -70,7 +59,7 @@ fn backbone_strand(phase_offset: float, r_helix: float, height: float, turns: fl
     pts = range(0, 56) |>> fn(i: int) -> Vec3 {
         t = i / 55.0;
         ang = t * turns * 2.0 * pi + phase_offset;
-        tilt_pt(v3(cos(ang) * r_helix, (t - 0.5) * height, sin(ang) * r_helix))
+        v3(cos(ang) * r_helix, (t - 0.5) * height, sin(ang) * r_helix)
     };
     swept_tube(spline(pts), 0.145, 140, col)
 }
@@ -122,10 +111,10 @@ fn base_pair_rung(
     ph2 = sphere_mesh(p2_raw.x, p2_raw.y, p2_raw.z, 0.22, 16, 12, phos_col);
 
     // Half-rungs meeting at hydrogen-bond collar
-    p1 = tilt_pt(p1_raw);
-    p2 = tilt_pt(p2_raw);
-    p1_in = tilt_pt(v3(lerp(p1_raw.x, mid_raw.x, 0.86), y, lerp(p1_raw.z, mid_raw.z, 0.86)));
-    p2_in = tilt_pt(v3(lerp(p2_raw.x, mid_raw.x, 0.86), y, lerp(p2_raw.z, mid_raw.z, 0.86)));
+    p1 = p1_raw;
+    p2 = p2_raw;
+    p1_in = v3(lerp(p1_raw.x, mid_raw.x, 0.86), y, lerp(p1_raw.z, mid_raw.z, 0.86));
+    p2_in = v3(lerp(p2_raw.x, mid_raw.x, 0.86), y, lerp(p2_raw.z, mid_raw.z, 0.86));
 
     half1 = swept_tube(spline([p1, p1_in]), 0.11, 10, c1);
     half2 = swept_tube(spline([p2, p2_in]), 0.11, 10, c2);
