@@ -1,22 +1,22 @@
-#!/usr/bin/env ulam common.ulam dna.ulam
+#!/usr/bin/env -S ulam common.ulam dna.ulam
 // Procedural DNA Double Helix Molecular Model
 // Demonstrates intertwined sugar-phosphate backbones, major/minor groove
 // asymmetry, phosphate spheres, and color-coded A-T / G-C base-pair rungs.
 
 // --- Primitives ---
-fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int, col: Color) -> Surface {
+fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
         theta = u * 2.0 * pi;
         phi = v * pi;
         sp = sin(phi);
         (
             position: v3(cx + r * sp * cos(theta), cy + r * cos(phi), cz + r * sp * sin(theta)),
-            color: col,
+            color: color,
         )
     })
 }
 
-fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+fn swept_tube(curve: Spline, radius: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -24,19 +24,19 @@ fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
             scale3(f.normal, cos(theta) * radius),
             scale3(f.binormal, sin(theta) * radius),
         );
-        (position: add3(f.position, offset), color: col)
+        (position: add3(f.position, offset), color: color)
     })
 }
 
 // --- Helical Sugar-Phosphate Backbone ---
-fn backbone_strand(phase_offset: float, r_helix: float, height: float, turns: float, col: Color) -> Surface {
+fn backbone_strand(phase_offset: float, r_helix: float, height: float, turns: float, color: Color) -> Surface {
     // Smooth helical ribbon tube
     pts = range(0, 56) |>> fn(i: int) -> Vec3 {
         t = i / 55.0;
         ang = t * turns * 2.0 * pi + phase_offset;
         v3(cos(ang) * r_helix, (t - 0.5) * height, sin(ang) * r_helix)
     };
-    swept_tube(spline(pts), 0.145, 140, col)
+    swept_tube(spline(pts), 0.145, 140, color)
 }
 
 // --- Base-Pair Rung with Phosphate Nodes & Central H-Bond Collar ---

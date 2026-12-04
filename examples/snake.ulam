@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam snake.ulam
+#!/usr/bin/env -S ulam common.ulam snake.ulam
 // Procedural Serpentine Snake
 // Demonstrates a world-up-stabilized Frenet frame along a 3D S-curve spline,
 // sculpted body-to-head anatomical profile, dorsal diamond patterning,

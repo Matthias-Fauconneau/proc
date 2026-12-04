@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam triptych.ulam
+#!/usr/bin/env -S ulam common.ulam triptych.ulam
 
 
 // --- Entity 1: Twisted Ribbon Arch (Left: x = -16.0) ---

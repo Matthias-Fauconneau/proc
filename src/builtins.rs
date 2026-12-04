@@ -579,10 +579,10 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 					let v = (py as f32 + 0.5) / tex_res as f32;
 					for px in 0..tex_res {
 						let u = (px as f32 + 0.5) / tex_res as f32;
-						let (_, rgb3(col)) = eval_uv(env, u, v)?;
-						rgb.push(linear_to_srgb_u8(col[0]));
-						rgb.push(linear_to_srgb_u8(col[1]));
-						rgb.push(linear_to_srgb_u8(col[2]));
+						let (_, rgb3(color)) = eval_uv(env, u, v)?;
+						rgb.push(linear_to_srgb_u8(color[0]));
+						rgb.push(linear_to_srgb_u8(color[1]));
+						rgb.push(linear_to_srgb_u8(color[2]));
 					}
 				}
 				let tex = Rc::new(TextureData { width: w, height: h, rgb });

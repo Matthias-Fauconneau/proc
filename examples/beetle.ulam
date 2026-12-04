@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam beetle.ulam
+#!/usr/bin/env -S ulam common.ulam beetle.ulam
 // Procedural Iridescent Stag Beetle on a Mossy Bark Twig
 // Demonstrates iridescent metallic carapace, sculpted elytra suture,
 // serrated antler mandibles, 6 jointed legs gripping a Worley-bark twig.
@@ -173,8 +173,8 @@ fn mandible(side: float) -> Surface {
             scale3(f.normal, cos(theta) * r),
             scale3(f.binormal, sin(theta) * r * 0.75),
         );
-        col = rgb(lerp(0.16, 0.48, u), lerp(0.06, 0.12, u), lerp(0.12, 0.10, u));
-        (position: add3(f.position, offset), color: col)
+        color = rgb(lerp(0.16, 0.48, u), lerp(0.06, 0.12, u), lerp(0.12, 0.10, u));
+        (position: add3(f.position, offset), color: color)
     });
 
     // Two inner serrated teeth

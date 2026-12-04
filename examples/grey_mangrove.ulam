@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam grey_mangrove.ulam
+#!/usr/bin/env -S ulam common.ulam grey_mangrove.ulam
 // Procedural Grey Mangrove (Avicennia marina)
 // Modeled after examples/grey_mangrove.jpg:
 // - Smooth pale-grey trunk with flaring buttress roots

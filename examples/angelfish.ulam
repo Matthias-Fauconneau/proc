@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam angelfish.ulam
+#!/usr/bin/env -S ulam common.ulam angelfish.ulam
 // Procedural Angelfish
 // Features a laterally compressed disc body with curved silver/charcoal bars,
 // sweeping dorsal & anal veil fins with trailing filaments, lyre-shaped tail fin,

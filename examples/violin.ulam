@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam violin.ulam
+#!/usr/bin/env -S ulam common.ulam violin.ulam
 // Procedural Concert Violin & Pernambuco Bow
 // Demonstrates figure-8 arched soundbox with wood flame & purfling,
 // f-holes, spiral-carved scroll, ebony fittings, and taut metallic strings.
@@ -13,7 +13,7 @@ fn violin_half_w(t: float) -> float {
 }
 
 // --- Primitives ---
-fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -22,7 +22,7 @@ fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, col: Color) -> S
             scale3(f.normal, cos(theta) * r),
             scale3(f.binormal, sin(theta) * r),
         );
-        (position: add3(f.position, offset), color: col)
+        (position: add3(f.position, offset), color: color)
     })
 }
 

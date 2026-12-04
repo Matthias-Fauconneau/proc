@@ -1,18 +1,18 @@
-#!/usr/bin/env ulam common.ulam orrery.ulam
+#!/usr/bin/env -S ulam common.ulam orrery.ulam
 // Procedural Clockwork Orrery & Armillary Sphere
 // Demonstrates precision toothed gears, tilted armillary rings, swept brass
 // support arms, Worley-textured planetary spheres, and metallic PBR shaders.
 
 // --- Primitives ---
 
-fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int, col: Color) -> Surface {
+fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
         theta = u * 2.0 * pi;
         phi = v * pi;
         sp = sin(phi);
         (
             position: v3(cx + r * sp * cos(theta), cy + r * cos(phi), cz + r * sp * sin(theta)),
-            color: col,
+            color: color,
         )
     })
 }
@@ -27,7 +27,7 @@ fn tilted_ring(
     tilt_x: float,
     tilt_z: float,
     ticks: int,
-    col: Color,
+    color: Color,
     tick_col: Color
 ) -> Surface {
     cx_t = cos(tilt_x);
@@ -47,7 +47,7 @@ fn tilted_ring(
         x2 = x0 * cz_t - y1 * sz_t;
         y2 = x0 * sz_t + y1 * cz_t;
         tick_mark = smoothstep(0.92, 0.99, cos(a * ticks));
-        c = rgb(lerp(col.r, tick_col.r, tick_mark), lerp(col.g, tick_col.g, tick_mark), lerp(col.b, tick_col.b, tick_mark));
+        c = rgb(lerp(color.r, tick_col.r, tick_mark), lerp(color.g, tick_col.g, tick_mark), lerp(color.b, tick_col.b, tick_mark));
         (position: v3(cx + x2, cy + y2, cz + z1), color: c)
     });
 
@@ -60,7 +60,7 @@ fn tilted_ring(
         z1 = y0 * sx_t + z0 * cx_t;
         x2 = x0 * cz_t - y1 * sz_t;
         y2 = x0 * sz_t + y1 * cz_t;
-        (position: v3(cx + x2, cy + y2, cz + z1), color: col)
+        (position: v3(cx + x2, cy + y2, cz + z1), color: color)
     });
 
     top_f = gridmesh(res_u: 96, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
@@ -73,7 +73,7 @@ fn tilted_ring(
         z1 = y0 * sx_t + z0 * cx_t;
         x2 = x0 * cz_t - y1 * sz_t;
         y2 = x0 * sz_t + y1 * cz_t;
-        (position: v3(cx + x2, cy + y2, cz + z1), color: col)
+        (position: v3(cx + x2, cy + y2, cz + z1), color: color)
     });
 
     bot_f = gridmesh(res_u: 96, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
@@ -86,14 +86,14 @@ fn tilted_ring(
         z1 = y0 * sx_t + z0 * cx_t;
         x2 = x0 * cz_t - y1 * sz_t;
         y2 = x0 * sz_t + y1 * cz_t;
-        (position: v3(cx + x2, cy + y2, cz + z1), color: col)
+        (position: v3(cx + x2, cy + y2, cz + z1), color: color)
     });
 
     combine([outer, inner, top_f, bot_f])
 }
 
 // --- Toothed Spur Gear ---
-fn spur_gear(cx: float, y0: float, thick: float, cz: float, r_base: float, tooth_h: float, teeth: int, spokes: int, col: Color) -> Surface {
+fn spur_gear(cx: float, y0: float, thick: float, cz: float, r_base: float, tooth_h: float, teeth: int, spokes: int, color: Color) -> Surface {
     res = teeth * 4;
     y1 = y0 + thick;
 
@@ -103,31 +103,31 @@ fn spur_gear(cx: float, y0: float, thick: float, cz: float, r_base: float, tooth
         wave = clamp(sin(a * teeth) * 2.2, -1.0, 1.0) * 0.5 + 0.5;
         r = r_base + tooth_h * wave;
         y = lerp(y0, y1, v);
-        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: color)
     });
 
     rim_in = gridmesh(res_u: res, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         r = r_base * 0.74;
         y = lerp(y0, y1, v);
-        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: color)
     });
 
     cap_top = gridmesh(res_u: res, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         wave = clamp(sin(a * teeth) * 2.2, -1.0, 1.0) * 0.5 + 0.5;
         r = lerp(r_base * 0.74, r_base + tooth_h * wave, v);
-        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: color)
     });
 
     cap_bot = gridmesh(res_u: res, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         wave = clamp(sin(a * teeth) * 2.2, -1.0, 1.0) * 0.5 + 0.5;
         r = lerp(r_base * 0.74, r_base + tooth_h * wave, v);
-        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: color)
     });
 
-    hub = cyl_y(cx, y0 - 0.03, y1 + 0.03, cz, r_base * 0.24, r_base * 0.24, 20, col);
+    hub = cyl_y(cx, y0 - 0.03, y1 + 0.03, cz, r_base * 0.24, r_base * 0.24, 20, color);
 
     spoke_meshes = range(0, spokes) |>> fn(i: int) -> Surface {
         ang = (i / (spokes * 1.0)) * 2.0 * pi;
@@ -142,7 +142,7 @@ fn spur_gear(cx: float, y0: float, thick: float, cz: float, r_base: float, tooth
             px = cx + ca * dist + tx * cos(theta) * hw;
             pz = cz + sa * dist + tz * cos(theta) * hw;
             py = (y0 + y1) * 0.5 + sin(theta) * (thick * 0.48);
-            (position: v3(px, py, pz), color: col)
+            (position: v3(px, py, pz), color: color)
         })
     };
 
@@ -150,7 +150,7 @@ fn spur_gear(cx: float, y0: float, thick: float, cz: float, r_base: float, tooth
 }
 
 // --- Swept Tube Along Spline ---
-fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+fn swept_tube(curve: Spline, radius: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -158,7 +158,7 @@ fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
             scale3(f.normal, cos(theta) * radius),
             scale3(f.binormal, sin(theta) * radius),
         );
-        (position: add3(f.position, offset), color: col)
+        (position: add3(f.position, offset), color: color)
     })
 }
 
@@ -209,7 +209,7 @@ fn pedestal_base() -> Surface {
 }
 
 // --- Planet & Arm Assembly ---
-fn planet_arm(angle: float, orbit_r: float, arm_y: float, planet_y: float, planet_r: float, col: Color, brass: Color) -> Surface {
+fn planet_arm(angle: float, orbit_r: float, arm_y: float, planet_y: float, planet_r: float, color: Color, brass: Color) -> Surface {
     ca = cos(angle);
     sa = sin(angle);
     curve = spline([
@@ -220,7 +220,7 @@ fn planet_arm(angle: float, orbit_r: float, arm_y: float, planet_y: float, plane
     ]);
     arm = swept_tube(curve, 0.045, 22, brass) |> material(roughness: 0.22, metallic: 0.92);
     collar = cyl_y(0.0, arm_y - 0.06, arm_y + 0.06, 0.0, 0.18, 0.18, 20, brass) |> material(roughness: 0.22, metallic: 0.92);
-    planet = sphere_mesh(ca * orbit_r, planet_y, sa * orbit_r, planet_r, 28, 18, col) |> material(roughness: 0.35, metallic: 0.05);
+    planet = sphere_mesh(ca * orbit_r, planet_y, sa * orbit_r, planet_r, 28, 18, color) |> material(roughness: 0.35, metallic: 0.05);
     combine([arm, collar, planet])
 }
 
@@ -275,8 +275,8 @@ fn main(seed: int) -> Surface {
         lz = 0.24 * sp * sin(theta);
         c = worley(seed + 5, lx * 7.5, ly * 7.5, lz * 7.5);
         land = smoothstep(0.42, 0.62, c.hash);
-        col = rgb(lerp(0.14, 0.24, land), lerp(0.38, 0.64, land), lerp(0.78, 0.28, land));
-        (position: v3(ex + lx, 4.02 + ly, ez + lz), color: col)
+        color = rgb(lerp(0.14, 0.24, land), lerp(0.38, 0.64, land), lerp(0.78, 0.28, land));
+        (position: v3(ex + lx, 4.02 + ly, ez + lz), color: color)
     }) |> material(roughness: 0.30, metallic: 0.0);
     moon_arm = swept_tube(spline([
         v3(ex, 3.75, ez),

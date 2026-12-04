@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam lighthouse.ulam
+#!/usr/bin/env -S ulam common.ulam lighthouse.ulam
 // Procedural Coastal Lighthouse on a Sea Cliff
 // Demonstrates Worley-faceted basalt sea cliff, foaming ocean waves,
 // striped masonry tower, keeper's cottage, and brass/copper lantern cupola.
@@ -15,12 +15,12 @@ fn sea_and_cliff(seed: int) -> Surface {
         // Sea foam ring around the cliff shoreline (r ~ 3.2..4.1)
         foam_band = exp(-6.5 * (r - 3.65) * (r - 3.65)) * (0.55 + 0.45 * sin(px * 4.5 + pz * 4.0));
         foam = smoothstep(0.32, 0.72, foam_band);
-        col = rgb(
+        color = rgb(
             lerp(0.06, 0.88, foam),
             lerp(0.28, 0.93, foam),
             lerp(0.42, 0.96, foam),
         );
-        (position: v3(px, swell, pz), color: col)
+        (position: v3(px, swell, pz), color: color)
     }) |> material(roughness: 0.18, metallic: 0.05);
 
     cliff = gridmesh(res_u: 64, res_v: 36, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
@@ -36,12 +36,12 @@ fn sea_and_cliff(seed: int) -> Surface {
         py = lerp(1.42, -0.25 + crag, smoothstep(0.54, 0.95, v));
 
         grass = smoothstep(0.65, 0.50, v) * smoothstep(0.85, 1.25, py);
-        col = rgb(
+        color = rgb(
             lerp(0.24 + 0.05 * cell.edge, 0.24, grass),
             lerp(0.25 + 0.05 * cell.edge, 0.46, grass),
             lerp(0.28 + 0.04 * cell.edge, 0.18, grass),
         );
-        (position: v3(px, py, pz), color: col)
+        (position: v3(px, py, pz), color: color)
     }) |> material(roughness: 0.88, metallic: 0.0);
 
     combine([ocean, cliff])
@@ -68,8 +68,8 @@ fn lighthouse_tower() -> Surface {
         // 5 alternating white/red horizontal bands
         band = sin(v * 5.0 * pi);
         is_red = smoothstep(-0.08, 0.08, band);
-        col = rgb(lerp(white.r, red.r, is_red), lerp(white.g, red.g, is_red), lerp(white.b, red.b, is_red));
-        (position: v3(tx + cos(a) * r, y, tz + sin(a) * r), color: col)
+        color = rgb(lerp(white.r, red.r, is_red), lerp(white.g, red.g, is_red), lerp(white.b, red.b, is_red));
+        (position: v3(tx + cos(a) * r, y, tz + sin(a) * r), color: color)
     }) |> material(roughness: 0.72, metallic: 0.0);
 
     // Stone base plinth & flared corbel gallery deck

@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam protein.ulam
+#!/usr/bin/env -S ulam common.ulam protein.ulam
 // Procedural Folded Alpha/Beta Protein (Ribbon / Cartoon Representation)
 // Features a 4-stranded twisted antiparallel beta-sheet with arrowheads,
 // 4 surrounding alpha-helices with analytical Frenet-free ribbon frames,
@@ -97,9 +97,9 @@ fn alpha_helix(
         // Color: outer face rich coral-crimson, inner face deeper plum-rose, ends blend to loop
         outer_mix = smoothstep(-0.6, 0.6, st);
         ribbon_col = lerp_color(col_inner, col_outer, outer_mix);
-        col = lerp_color(col_loop, ribbon_col, body_env);
+        color = lerp_color(col_loop, ribbon_col, body_env);
 
-        (position: pos, color: col)
+        (position: pos, color: color)
     })
 }
 
@@ -168,9 +168,9 @@ fn beta_strand(
         edge_mix = smoothstep(0.55, 0.98, abs(cw));
         strand_col = lerp_color(col_top, col_edge, edge_mix);
         end_env = entry_env * exit_env;
-        col = lerp_color(col_loop, strand_col, end_env);
+        color = lerp_color(col_loop, strand_col, end_env);
 
-        (position: pos, color: col)
+        (position: pos, color: color)
     })
 }
 
@@ -195,13 +195,13 @@ fn loop_tube(
             scale3(n_vec, cos(theta) * radius),
             scale3(b_vec, sin(theta) * radius),
         );
-        col = lerp_color(col_a, col_b, u);
-        (position: add3(f.position, offset), color: col)
+        color = lerp_color(col_a, col_b, u);
+        (position: add3(f.position, offset), color: color)
     })
 }
 
 // --- Terminus Cap (Smooth Rounded End) ---
-fn terminus_cap(pos: Vec3, tang: Vec3, radius: float, col: Color) -> Surface {
+fn terminus_cap(pos: Vec3, tang: Vec3, radius: float, color: Color) -> Surface {
     t_dir = norm3(tang);
     u_vec = perp_basis_u(t_dir);
     v_vec = norm3(cross3(t_dir, u_vec));
@@ -212,12 +212,12 @@ fn terminus_cap(pos: Vec3, tang: Vec3, radius: float, col: Color) -> Surface {
         theta = v * 2.0 * pi;
         radial = add3(scale3(u_vec, cos(theta) * r), scale3(v_vec, sin(theta) * r));
         p = add3(pos, add3(scale3(t_dir, h), radial));
-        (position: p, color: col)
+        (position: p, color: color)
     })
 }
 
 // --- Sphere Helper (for Metal Ion & Ligand Atoms) ---
-fn atom_sphere(center: Vec3, radius: float, col: Color) -> Surface {
+fn atom_sphere(center: Vec3, radius: float, color: Color) -> Surface {
     gridmesh(res_u: 18, res_v: 24, eval_point: fn(u: float, v: float) -> Vertex {
         phi = u * pi;
         theta = v * 2.0 * pi;
@@ -227,7 +227,7 @@ fn atom_sphere(center: Vec3, radius: float, col: Color) -> Surface {
             y: center.y + radius * cos(phi),
             z: center.z + radius * sp * sin(theta),
         );
-        (position: p, color: col)
+        (position: p, color: color)
     })
 }
 

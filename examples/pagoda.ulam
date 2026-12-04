@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam pagoda.ulam
+#!/usr/bin/env -S ulam common.ulam pagoda.ulam
 // Procedural Three-Tiered Japanese Pagoda on a Mossy Rock Outcrop
 // Demonstrates swept curved eaves with upturned corners, ribbed roof tiles,
 // vermilion timber framing, bronze sorin spire, and Worley-sculpted stonework.
@@ -86,12 +86,12 @@ fn pagoda_roof(y_base: float, inner_r: float, eave_r: float, height: float) -> S
             wz = lx * sr + lz * cr;
 
             shade = clamp(0.35 + 0.55 * max_f(0.0, sin(s * 14.0 * pi)) + 0.35 * smoothstep(0.92, 1.0, abs(s)), 0.0, 1.0);
-            col = rgb(
+            color = rgb(
                 lerp(tile_dark.r, tile_light.r, shade),
                 lerp(tile_dark.g, tile_light.g, shade),
                 lerp(tile_dark.b, tile_light.b, shade),
             );
-            (position: v3(wx, y + rib + hip, wz), color: col)
+            (position: v3(wx, y + rib + hip, wz), color: color)
         })
     };
 

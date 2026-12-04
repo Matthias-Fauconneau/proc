@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam steinway_harp.ulam steinway_piano.ulam
+#!/usr/bin/env -S ulam common.ulam steinway_harp.ulam steinway_piano.ulam
 // Complete Steinway Concert Grand Piano
 // Depends on `examples/steinway_harp.ulam` for the cast-iron harp, lightening holes,
 // 3-way struts, tuning pins, and overstrung bass/treble strings.

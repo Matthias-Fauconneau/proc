@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam hex_tile.ulam
+#!/usr/bin/env -S ulam common.ulam hex_tile.ulam
 // Procedural Hexagonal Inlaid Tile
 // Features a chamfered basalt-slate hex body, glazed ceramic 6-fold rosette inlay,
 // and a metallic brass hex border ring (multi-material PBR + Worley stone grain).

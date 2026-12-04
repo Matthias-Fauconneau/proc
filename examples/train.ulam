@@ -1,30 +1,30 @@
-#!/usr/bin/env ulam common.ulam train.ulam
+#!/usr/bin/env -S ulam common.ulam train.ulam
 // Procedural Classic Steam Locomotive & Tender on Ballasted Track
 // Demonstrates hard-surface mechanical assemblies, spoked wheels with
 // coupling rods, boiler domes, and procedural terrain/coal details.
 
 // --- Hard-Surface Primitives ---
 
-fn ring_z(cx: float, cy: float, z0: float, z1: float, r_in: float, r_out: float, res_u: int, col: Color) -> Surface {
+fn ring_z(cx: float, cy: float, z0: float, z1: float, r_in: float, r_out: float, res_u: int, color: Color) -> Surface {
     outer = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         z = lerp(z0, z1, v);
-        (position: v3(cx + cos(a) * r_out, cy + sin(a) * r_out, z), color: col)
+        (position: v3(cx + cos(a) * r_out, cy + sin(a) * r_out, z), color: color)
     });
     inner = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         z = lerp(z0, z1, v);
-        (position: v3(cx + cos(a) * r_in, cy + sin(a) * r_in, z), color: col)
+        (position: v3(cx + cos(a) * r_in, cy + sin(a) * r_in, z), color: color)
     });
     face0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         r = lerp(r_in, r_out, v);
-        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z0), color: col)
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z0), color: color)
     });
     face1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         r = lerp(r_in, r_out, v);
-        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z1), color: col)
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z1), color: color)
     });
     combine([outer, inner, face0, face1])
 }

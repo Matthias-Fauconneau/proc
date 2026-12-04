@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam steinway_harp.ulam
+#!/usr/bin/env -S ulam common.ulam steinway_harp.ulam
 // Steinway Concert Grand Piano Cast-Iron Harp & Overstrung Stringing
 // Features the S-curved bentside flange with lightening holes, radiating
 // structural struts, 5-bay tuning pinblock with nose blocks, and two-tier
@@ -28,7 +28,7 @@ fn bentside_inner_x(t: float) -> float {
 fn z_at(t: float) -> float = lerp(-2.45, 1.45, t);
 
 // Raised circular ring / collar (annulus with thickness)
-fn ring_collar(cx: float, cz: float, y0: float, y1: float, r_in: float, r_out: float, res_u: int, col: Color) -> Surface {
+fn ring_collar(cx: float, cz: float, y0: float, y1: float, r_in: float, r_out: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         // Cross-section profile: inner wall -> beveled top -> outer wall
@@ -46,12 +46,12 @@ fn ring_collar(cx: float, cz: float, y0: float, y1: float, r_in: float, r_out: f
         } else {
             lerp(y1, y0, (v - 0.75) / 0.25)
         };
-        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: color)
     })
 }
 
 // Swept elliptical/arched strut along a spline
-fn swept_strut(curve: Spline, rx: float, ry: float, res_u: int, col: Color) -> Surface {
+fn swept_strut(curve: Spline, rx: float, ry: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -61,16 +61,16 @@ fn swept_strut(curve: Spline, rx: float, ry: float, res_u: int, col: Color) -> S
             scale3(f.normal, cos(theta) * rx * flare),
             scale3(f.binormal, sin(theta) * ry * flare),
         );
-        (position: add3(f.position, offset), color: col)
+        (position: add3(f.position, offset), color: color)
     })
 }
 
 // Straight segment cylinder/rod between two 3D points
-fn rod_between(p0: Vec3, p1: Vec3, r: float, res_v: int, col: Color) -> Surface {
+fn rod_between(p0: Vec3, p1: Vec3, r: float, res_v: int, color: Color) -> Surface {
     d = sub3(p1, p0);
     len = sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     if len < 0.0001 {
-        box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, col)
+        box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, color)
     } else {
         tx = d.x / len;
         ty = d.y / len;
@@ -99,7 +99,7 @@ fn rod_between(p0: Vec3, p1: Vec3, r: float, res_v: int, col: Color) -> Surface 
             px = lerp(p0.x, p1.x, u) + nx * ct + bx * st;
             py = lerp(p0.y, p1.y, u) + ny * ct + by * st;
             pz = lerp(p0.z, p1.z, u) + nz * ct + bz * st;
-            (position: v3(px, py, pz), color: col)
+            (position: v3(px, py, pz), color: color)
         })
     }
 }

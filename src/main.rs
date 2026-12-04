@@ -244,6 +244,106 @@ fn build_main_args<'t>(
 	Ok(eval_args)
 }
 
+fn parse_shebang_modules(first_line: &str) -> Option<Vec<&str>> {
+	let rest = first_line.strip_prefix("#!")?.trim();
+	let mut tokens = rest.split_whitespace();
+	let first = tokens.next()?;
+	let after_env = if Path::new(first).file_name().is_some_and(|name| name == "env") {
+		let next = tokens.next()?;
+		if next == "-S" { tokens.next()? } else { next }
+	} else {
+		first
+	};
+	if !Path::new(after_env).file_name().is_some_and(|name| name == "ulam") {
+		return None;
+	}
+	let modules: Vec<&str> = tokens.collect();
+	if modules.is_empty() { None } else { Some(modules) }
+}
+
+fn expand_shebang_dependencies(path: &Path) -> Result<Vec<PathBuf>, String> {
+	let display = path.to_string_lossy();
+	match is_text_file(path) {
+		Ok(true) => {},
+		Ok(false) => {
+			return Err(format!(
+				"Error: '{}' appears to be a binary file, expected UTF-8 text source.",
+				display
+			));
+		},
+		Err(err) => {
+			return Err(format!("Error: Failed to read '{}': {}", display, err));
+		},
+	}
+
+	let code = read_to_string(path)
+		.map_err(|err| format!("Error: Failed to read '{}': {}", display, err))?;
+	let Some(first_line) = code.lines().next() else {
+		return Ok(vec![path.to_path_buf()]);
+	};
+	let Some(modules) = parse_shebang_modules(first_line) else {
+		return Ok(vec![path.to_path_buf()]);
+	};
+
+	let base_dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+	let mut resolved: Vec<PathBuf> = modules
+		.into_iter()
+		.map(|module| match base_dir {
+			Some(dir) => dir.join(module),
+			None => PathBuf::from(module),
+		})
+		.collect();
+
+	let canonical_self = std::fs::canonicalize(path).ok();
+	let has_self = resolved.iter().any(|candidate| {
+		if let Some(ref self_canon) = canonical_self {
+			std::fs::canonicalize(candidate).ok().as_ref() == Some(self_canon)
+		} else {
+			candidate == path
+		}
+	});
+	if !has_self {
+		resolved.push(path.to_path_buf());
+	}
+
+	Ok(resolved)
+}
+
+fn resolve_input_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+	if paths.len() == 1 {
+		return expand_shebang_dependencies(&paths[0]);
+	}
+
+	let fallback_dir = paths
+		.last()
+		.and_then(|p| p.parent())
+		.filter(|p| !p.as_os_str().is_empty());
+
+	let mut seen_canonical: HashSet<PathBuf> = HashSet::new();
+	let mut resolved = Vec::with_capacity(paths.len());
+	for path in paths {
+		let candidate = if path.exists() {
+			path.clone()
+		} else if path.is_relative() {
+			match fallback_dir.map(|dir| dir.join(path)) {
+				Some(joined) if joined.exists() => joined,
+				_ => path.clone(),
+			}
+		} else {
+			path.clone()
+		};
+
+		if let Ok(canon) = std::fs::canonicalize(&candidate) {
+			if !seen_canonical.insert(canon) {
+				continue;
+			}
+		}
+		resolved.push(candidate);
+	}
+
+	Ok(resolved)
+}
+
 fn load_modules(paths: &[PathBuf]) -> Result<SourceMap, String> {
 	let mut source_map = SourceMap::new();
 	for path in paths {
@@ -286,7 +386,21 @@ fn main() -> ExitCode {
 		},
 	};
 
-	let source_map = match load_modules(&input_paths) {
+	let expanded_paths;
+	let module_paths: &[PathBuf] = if !highlight {
+		expanded_paths = match resolve_input_paths(&input_paths) {
+			Ok(paths) => paths,
+			Err(err) => {
+				eprintln!("{}", err);
+				return ExitCode::FAILURE;
+			},
+		};
+		&expanded_paths
+	} else {
+		&input_paths
+	};
+
+	let source_map = match load_modules(module_paths) {
 		Ok(map) => map,
 		Err(err) => {
 			eprintln!("{}", err);
@@ -611,5 +725,50 @@ fn main(seed: int) -> int = # inline hash comment
 			}
 		})
 		.unwrap();
+	}
+
+	#[test]
+	fn test_expand_shebang_dependencies() {
+		let dir = std::env::temp_dir().join("ulam_test_shebang_deps");
+		fs::create_dir_all(&dir).unwrap();
+		let dep = dir.join("common.ulam");
+		let script = dir.join("scene.ulam");
+		let dep_only_shebang = dir.join("dep_only.ulam");
+		let no_shebang = dir.join("plain.ulam");
+
+		fs::write(&dep, "fn helper() -> int = 1").unwrap();
+		fs::write(&script, "#!/usr/bin/env ulam common.ulam scene.ulam\nfn main() -> int = helper()").unwrap();
+		fs::write(&dep_only_shebang, "#!/usr/bin/env -S ulam common.ulam\nfn main() -> int = helper()").unwrap();
+		fs::write(&no_shebang, "fn main() -> int = 2").unwrap();
+
+		assert_eq!(
+			expand_shebang_dependencies(&script).unwrap(),
+			vec![dep.clone(), script.clone()]
+		);
+		assert_eq!(
+			expand_shebang_dependencies(&dep_only_shebang).unwrap(),
+			vec![dep.clone(), dep_only_shebang.clone()]
+		);
+		assert_eq!(
+			expand_shebang_dependencies(&no_shebang).unwrap(),
+			vec![no_shebang.clone()]
+		);
+
+		// Simulate `#!/usr/bin/env -S ulam common.ulam scene.ulam` executed from outside `dir`
+		assert_eq!(
+			resolve_input_paths(&[
+				PathBuf::from("common.ulam"),
+				PathBuf::from("scene.ulam"),
+				script.clone(),
+			])
+			.unwrap(),
+			vec![dep.clone(), script.clone()]
+		);
+
+		let _ = fs::remove_file(&dep);
+		let _ = fs::remove_file(&script);
+		let _ = fs::remove_file(&dep_only_shebang);
+		let _ = fs::remove_file(&no_shebang);
+		let _ = fs::remove_dir(&dir);
 	}
 }

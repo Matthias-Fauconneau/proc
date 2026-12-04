@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam anemone.ulam
+#!/usr/bin/env -S ulam common.ulam anemone.ulam
 // Procedural Bioluminescent Sea Anemone on Reef Rock
 // Demonstrates fluted & verrucose organic column, sculpted oral disc,
 // multi-ring spline-swept tentacles with banded bioluminescent tips,

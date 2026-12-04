@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam spacecraft.ulam
+#!/usr/bin/env -S ulam common.ulam spacecraft.ulam
 // Procedural Deep-Space Probe & Solar Array Spacecraft
 // Demonstrates parabolic high-gain dish antenna with tripod feed horn,
 // crinkled gold Kapton MLI bus, gridded solar wings, magnetometer boom,
@@ -6,7 +6,7 @@
 
 // --- Primitives ---
 
-fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+fn swept_tube(curve: Spline, radius: float, res_u: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -14,7 +14,7 @@ fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
             scale3(f.normal, cos(theta) * radius),
             scale3(f.binormal, sin(theta) * radius),
         );
-        (position: add3(f.position, offset), color: col)
+        (position: add3(f.position, offset), color: color)
     })
 }
 

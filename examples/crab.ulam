@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam crab.ulam
+#!/usr/bin/env -S ulam common.ulam crab.ulam
 // Procedural Red Rock Crab
 // Features a scalloped-margin carapace with cardiac/cervical grooves,
 // stalked glossy eyes, articulated chelipeds (pincers with serrated teeth),
@@ -93,12 +93,12 @@ fn carapace(seed: int) -> Surface {
 
         y = 0.62 + 0.44 * dome + branchial_lobe + cardiac_lobe + granule + rim_flare - 0.045 * groove;
 
-        col = shell_color(x, y, z, groove, seed);
+        color = shell_color(x, y, z, groove, seed);
         // Slightly brighter orange-coral along the serrated rim teeth
         rim_glow = smoothstep(0.82, 0.98, r);
-        col_r = lerp(col.r, min_f(0.82, col.r * 1.25 + 0.08), rim_glow * 0.55);
-        col_g = lerp(col.g, col.g * 1.35 + 0.03, rim_glow * 0.55);
-        col_b = col.b;
+        col_r = lerp(color.r, min_f(0.82, color.r * 1.25 + 0.08), rim_glow * 0.55);
+        col_g = lerp(color.g, color.g * 1.35 + 0.03, rim_glow * 0.55);
+        col_b = color.b;
 
         (
             position: (x: x, y: y, z: z),
@@ -223,8 +223,8 @@ fn crab_limb_tube(
             f.position,
             add3(scale3(f.normal, lx), scale3(f.binormal, lz)),
         );
-        col = col_fn(u, sin(theta));
-        (position: pos, color: col)
+        color = col_fn(u, sin(theta));
+        (position: pos, color: color)
     })
 }
 

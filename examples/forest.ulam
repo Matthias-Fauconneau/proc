@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam forest.ulam
+#!/usr/bin/env -S ulam common.ulam forest.ulam
 // Procedural Mixed Woodland Forest
 // Features an undulating mossy terrain with Worley leaf-litter texture,
 // tiered evergreen pines, branching broadleaf trees, mossy boulders, and mushrooms.
@@ -63,7 +63,7 @@ fn forest_floor(seed: int, radius: float) -> Surface {
 }
 
 // --- Tapered Bark Tube ---
-fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int, col: Color) -> Surface {
+fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int, color: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
         theta = v * 2.0 * pi;
@@ -75,7 +75,7 @@ fn bark_tube(curve: Spline, r0: float, r1: float, res_u: int, res_v: int, col: C
         shade = lerp(0.72, 1.0, smoothstep(0.0, 0.4, u));
         (
             position: add3(f.position, offset),
-            color: (r: col.r * shade, g: col.g * shade, b: col.b * shade),
+            color: (r: color.r * shade, g: color.g * shade, b: color.b * shade),
         )
     }) |> material(roughness: 0.85, metallic: 0.0)
 }
@@ -117,7 +117,7 @@ fn pine_tree(seed: int, idx: int) -> Surface {
     ]);
     trunk = bark_tube(
         curve: trunk_c, r0: 0.18, r1: 0.03, res_u: 10, res_v: 10,
-        col: (r: 0.14, g: 0.08, b: 0.05),
+        color: (r: 0.14, g: 0.08, b: 0.05),
     );
 
     tiers = range(0, 5) |>> fn(t_i: int) -> Surface {
@@ -178,7 +178,7 @@ fn broadleaf_tree(seed: int, idx: int) -> Surface {
         (x: 0.06, y: h_trunk * 0.5, z: -0.04),
         (x: -0.02, y: h_trunk, z: 0.02),
     ]);
-    trunk = bark_tube(curve: trunk_c, r0: 0.19, r1: 0.11, res_u: 10, res_v: 10, col: bark_col);
+    trunk = bark_tube(curve: trunk_c, r0: 0.19, r1: 0.11, res_u: 10, res_v: 10, color: bark_col);
 
     // 4 spreading limbs topped with foliage clusters
     limbs = range(0, 4) |>> fn(k: int) -> Surface {
@@ -193,7 +193,7 @@ fn broadleaf_tree(seed: int, idx: int) -> Surface {
             (x: ex * 0.5, y: h_trunk + 0.35, z: ez * 0.5),
             (x: ex, y: top_y, z: ez),
         ]);
-        limb_wood = bark_tube(curve: lc, r0: 0.09, r1: 0.04, res_u: 8, res_v: 8, col: bark_col);
+        limb_wood = bark_tube(curve: lc, r0: 0.09, r1: 0.04, res_u: 8, res_v: 8, color: bark_col);
         c_rad = 0.78 + rand(seed, idx, 20 + k, 3) * 0.25;
         foliage = place(
             model: canopy_cluster(radius: c_rad, hue: clamp(hue + (k - 1.5) * 0.08, 0.0, 1.0)),

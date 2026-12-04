@@ -126,16 +126,16 @@ fn rotate_z(s: Surface, angle: float) -> Surface {
 }
 
 // --- Mesh Primitives ---
-fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, color: Color) -> Surface {
     gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
         y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
         z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
-        (position: v3(x, y, z), color: col)
+        (position: v3(x, y, z), color: color)
     })
 }
 
-fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, color: Color) -> Surface {
     c000 = v3(x0, y0, z0);
     c100 = v3(x1, y0, z0);
     c110 = v3(x1, y1, z0);
@@ -145,40 +145,40 @@ fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, co
     c111 = v3(x1, y1, z1);
     c011 = v3(x0, y1, z1);
     combine([
-        quad_face(c001, c101, c111, c011, col),
-        quad_face(c100, c000, c010, c110, col),
-        quad_face(c101, c100, c110, c111, col),
-        quad_face(c000, c001, c011, c010, col),
-        quad_face(c011, c111, c110, c010, col),
-        quad_face(c000, c100, c101, c001, col),
+        quad_face(c001, c101, c111, c011, color),
+        quad_face(c100, c000, c010, c110, color),
+        quad_face(c101, c100, c110, c111, color),
+        quad_face(c000, c001, c011, c010, color),
+        quad_face(c011, c111, c110, c010, color),
+        quad_face(c000, c100, c101, c001, color),
     ])
 }
 
-fn cyl(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+fn cyl(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     ring_pt = fn(center: Vec3, a: float, r: float) -> Vec3 {
         add3(center, add3(scale3(u_axis, cos(a) * r), scale3(v_axis, sin(a) * r)))
     };
     body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         r = lerp(r0, r1, v);
-        (position: ring_pt(lerp3(p0, p1, v), a, r), color: col)
+        (position: ring_pt(lerp3(p0, p1, v), a, r), color: color)
     });
     cap = fn(center: Vec3, radius: float) -> Surface {
         gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-            (position: ring_pt(center, u * 2.0 * pi, v * radius), color: col)
+            (position: ring_pt(center, u * 2.0 * pi, v * radius), color: color)
         })
     };
     combine([body, cap(p0, r0), cap(p1, r1)])
 }
 
-fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
-    cyl(v3(x0, cy, cz), v3(x1, cy, cz), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, col)
+fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
+    cyl(v3(x0, cy, cz), v3(x1, cy, cz), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, color)
 }
 
-fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
-    cyl(v3(cx, y0, cz), v3(cx, y1, cz), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, col)
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
+    cyl(v3(cx, y0, cz), v3(cx, y1, cz), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, color)
 }
 
-fn cyl_z(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
-    cyl(v3(cx, cy, z0), v3(cx, cy, z1), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), r0, r1, res_u, col)
+fn cyl_z(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
+    cyl(v3(cx, cy, z0), v3(cx, cy, z1), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), r0, r1, res_u, color)
 }

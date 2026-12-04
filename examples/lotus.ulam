@@ -1,4 +1,4 @@
-#!/usr/bin/env ulam common.ulam lotus.ulam
+#!/usr/bin/env -S ulam common.ulam lotus.ulam
 // Procedural Lotus Blossom & Lily Pad
 // Demonstrates structural typing, splines, frames, gridmesh, pipelines, and deterministic PRNG.
 

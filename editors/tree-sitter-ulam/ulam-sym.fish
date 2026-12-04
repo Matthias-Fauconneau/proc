@@ -27,7 +27,7 @@ if test (count $syms) -eq 0
 end
 
 if test (count $files) -eq 0
-    set files *.ulam **/*.ulam
+    set files **/*.ulam
 end
 if test (count $files) -eq 0
     echo "No .ulam files found." >&2
@@ -49,7 +49,10 @@ end
 
 set -l abs_files
 for f in $files
-    set -a abs_files (realpath $f)
+    set -l rf (realpath $f)
+    if not contains -- $rf $abs_files
+        set -a abs_files $rf
+    end
 end
 
 set -l quoted_syms
