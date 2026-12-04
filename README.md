@@ -23,6 +23,9 @@
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/spacecraft.png" alt="spacecraft" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/lighthouse.png" alt="lighthouse" /></td>
   </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/dna.png" alt="dna" /></td>
+  </tr>
 </table>
 
 # μλ 
