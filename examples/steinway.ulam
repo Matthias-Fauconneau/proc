@@ -1,0 +1,414 @@
+// Steinway Concert Grand Piano Cast-Iron Harp & Overstrung Stringing
+// Features the S-curved bentside flange with lightening holes, radiating
+// structural struts, 5-bay tuning pinblock with nose blocks, and two-tier
+// cross-strung (overstrung) bass and treble/tenor string courses.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Steinway Outer Bentside Curve ---
+// t in [0 (tail, z = -2.45), 1 (front cheek, z = +1.45)]
+// Left spine is at x = -1.18.
+fn bentside_x(t: float) -> float {
+    // Rounded tail (0..0.20), sweeping S-curve bentside (0.20..0.82), front cheek (0.82..1.0)
+    tail = sqrt(max_f(0.0, sin(clamp(t / 0.24, 0.0, 1.0) * pi * 0.5)));
+    s_curve = lerp(-0.18, 1.18, smoothstep(0.18, 0.80, t));
+    -1.18 + (1.18 + s_curve) * tail
+}
+
+// Inner edge of the bentside cast-iron flange (where strings terminate)
+fn bentside_inner_x(t: float) -> float {
+    outer = bentside_x(t);
+    // Flange is wider in the middle-front S-curve (where the 5 lightening holes sit)
+    // and at the tail (for the tail lightening hole), narrower at the front cheek.
+    mid_widen = 0.44 * exp(-((t - 0.48) * (t - 0.48)) / 0.085);
+    tail_widen = 0.28 * exp(-((t - 0.10) * (t - 0.10)) / 0.018);
+    width = 0.18 + mid_widen + tail_widen;
+    max_f(-1.05, outer - width)
+}
+
+fn z_at(t: float) -> float = lerp(-2.45, 1.45, t);
+
+// --- Mesh Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: v3(x, y, z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+// Raised circular ring / collar (annulus with thickness)
+fn ring_collar(cx: float, cz: float, y0: float, y1: float, r_in: float, r_out: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        // Cross-section profile: inner wall -> beveled top -> outer wall
+        r = if v < 0.25 {
+            r_in
+        } else if v < 0.75 {
+            lerp(r_in, r_out, (v - 0.25) / 0.5)
+        } else {
+            r_out
+        };
+        y = if v < 0.25 {
+            lerp(y0, y1, v / 0.25)
+        } else if v < 0.75 {
+            y1 + 0.008 * sin(((v - 0.25) / 0.5) * pi)
+        } else {
+            lerp(y1, y0, (v - 0.75) / 0.25)
+        };
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    })
+}
+
+// Swept elliptical/arched strut along a spline
+fn swept_strut(curve: Spline, rx: float, ry: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        // Taper slightly in the middle, flare subtly at ends
+        flare = 1.0 + 0.12 * (1.0 - sin(u * pi));
+        offset = add3(
+            scale3(f.normal, cos(theta) * rx * flare),
+            scale3(f.binormal, sin(theta) * ry * flare),
+        );
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+// Straight segment cylinder/rod between two 3D points
+fn rod_between(p0: Vec3, p1: Vec3, r: float, res_v: int, col: Color) -> Surface {
+    d = sub3(p1, p0);
+    len = sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if len < 0.0001 {
+        box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, col)
+    } else {
+        tx = d.x / len;
+        ty = d.y / len;
+        tz = d.z / len;
+        // Build orthonormal basis around tangent (tx, ty, tz)
+        // Use world up (0, 1, 0) unless tangent is nearly vertical
+        ux = if abs(ty) > 0.9 { 1.0 } else { 0.0 };
+        uy = if abs(ty) > 0.9 { 0.0 } else { 1.0 };
+        uz = 0.0;
+        // n = normalize(u x t)
+        nx_raw = uy * tz - uz * ty;
+        ny_raw = uz * tx - ux * tz;
+        nz_raw = ux * ty - uy * tx;
+        nlen = sqrt(nx_raw * nx_raw + ny_raw * ny_raw + nz_raw * nz_raw);
+        nx = nx_raw / nlen;
+        ny = ny_raw / nlen;
+        nz = nz_raw / nlen;
+        // b = t x n
+        bx = ty * nz - tz * ny;
+        by = tz * nx - tx * nz;
+        bz = tx * ny - ty * nx;
+        gridmesh(res_u: 2, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+            theta = v * 2.0 * pi;
+            ct = cos(theta) * r;
+            st = sin(theta) * r;
+            px = lerp(p0.x, p1.x, u) + nx * ct + bx * st;
+            py = lerp(p0.y, p1.y, u) + ny * ct + by * st;
+            pz = lerp(p0.z, p1.z, u) + nz * ct + bz * st;
+            (position: v3(px, py, pz), color: col)
+        })
+    }
+}
+
+// --- Cast-Iron Harp Plate (Spine, Bentside Flange, Front Apron, Struts, Collars) ---
+fn harp_plate() -> Surface {
+    bronze_main = rgb(0.50, 0.32, 0.13);
+    bronze_dark = rgb(0.36, 0.22, 0.09);
+    bronze_hi   = rgb(0.58, 0.39, 0.17);
+
+    // 1. Left Straight Spine Rail (x = -1.22..-1.14, z = -2.45..1.48)
+    spine_rail = box_mesh(-1.22, -1.14, 0.02, 0.14, -2.45, 1.48, bronze_main);
+    spine_top_lip = box_mesh(-1.21, -1.15, 0.14, 0.17, -2.45, 1.48, bronze_hi);
+
+    // 2. Curved Bentside Flange (solid cast-iron plate with thickness + raised outer rim)
+    bentside_plate = gridmesh(res_u: 64, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        z = z_at(u);
+        x_in = bentside_inner_x(u);
+        x_out = bentside_x(u);
+        // Wrap around top, outer wall, bottom, inner wall
+        x = if v < 0.34 {
+            lerp(x_in, x_out, v / 0.34)
+        } else if v < 0.50 {
+            x_out
+        } else if v < 0.84 {
+            lerp(x_out, x_in, (v - 0.50) / 0.34)
+        } else {
+            x_in
+        };
+        y = if v < 0.34 {
+            0.09
+        } else if v < 0.50 {
+            lerp(0.09, 0.02, (v - 0.34) / 0.16)
+        } else if v < 0.84 {
+            0.02
+        } else {
+            lerp(0.02, 0.09, (v - 0.84) / 0.16)
+        };
+        (position: v3(x, y, z), color: bronze_main)
+    });
+
+    // Raised outer rim molding along the bentside & tail
+    bentside_rim = gridmesh(res_u: 64, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+        z = z_at(u);
+        x_out = bentside_x(u) + 0.015;
+        x_in = x_out - 0.055;
+        x = if v < 0.25 {
+            x_in
+        } else if v < 0.75 {
+            lerp(x_in, x_out, (v - 0.25) / 0.5)
+        } else {
+            x_out
+        };
+        // Rim is taller at the front-right cheek (u > 0.75)
+        h = 0.14 + 0.08 * smoothstep(0.72, 0.98, u);
+        y = if v < 0.25 {
+            lerp(0.08, h, v / 0.25)
+        } else if v < 0.75 {
+            h + 0.01 * sin(((v - 0.25) / 0.5) * pi)
+        } else {
+            lerp(h, 0.02, (v - 0.75) / 0.25)
+        };
+        (position: v3(x, y, z), color: bronze_hi)
+    });
+
+    // Small mounting-bolt ear tabs along the outer bentside rim
+    rim_tabs = combine(range(0, 11) |>> fn(i: int) -> Surface {
+        t = lerp(0.08, 0.88, i / 10.0);
+        tx = bentside_x(t) + 0.02;
+        tz = z_at(t);
+        ear = cyl_y(tx, 0.04, 0.085, tz, 0.026, 0.024, 8, bronze_hi);
+        hole = cyl_y(tx, 0.085, 0.090, tz, 0.010, 0.010, 6, bronze_dark);
+        combine([ear, hole])
+    });
+
+    // 3. Front Pinblock Apron (z = 1.00..1.45) + Transverse Cross-Bar (z = 0.98..1.08)
+    apron = box_mesh(-1.18, 1.18, 0.02, 0.085, 1.02, 1.44, bronze_main);
+    cross_bar = box_mesh(-1.20, 1.18, 0.06, 0.16, 0.96, 1.05, bronze_hi);
+    // Capo d'astro raised bar across the treble/tenor bays
+    capo_bar = box_mesh(-0.14, 1.15, 0.12, 0.18, 1.04, 1.09, bronze_hi);
+
+    // 4. Front Nose/Foot Blocks & Dividers (7 nose blocks dividing 5+ tuning pin bays)
+    nose_xs = [-1.18, -0.82, -0.60, -0.15, 0.36, 0.74, 1.15];
+    nose_blocks = combine(range(0, 7) |>> fn(i: int) -> Surface {
+        nx = nose_xs[i];
+        foot = box_mesh(nx - 0.042, nx + 0.042, 0.00, 0.135, 1.38, 1.52, bronze_hi);
+        bolt = cyl_y(nx, 0.135, 0.145, 1.46, 0.016, 0.016, 8, bronze_dark);
+        rib = if i == 0 || i == 6 {
+            box_mesh(nx - 0.032, nx + 0.032, 0.08, 0.155, 1.02, 1.42, bronze_main)
+        } else if i == 1 {
+            // Diagonal V-brace from nose 1 (x=-0.82, z=1.42) to nose 2 junction (x=-0.60, z=1.02)
+            rod_between(v3(-0.82, 0.12, 1.42), v3(-0.60, 0.13, 1.02), 0.028, 8, bronze_hi)
+        } else {
+            box_mesh(nx - 0.024, nx + 0.024, 0.08, 0.145, 1.02, 1.42, bronze_hi)
+        };
+        combine([foot, bolt, rib])
+    });
+
+    // 5. Iconic 3-Way Radiating Structural Struts from the Nose-3 Junction (-0.60, 0.14, 1.01)
+    strut_tail_left = swept_strut(
+        spline([v3(-0.60, 0.14, 1.01), v3(-0.86, 0.15, -0.45), v3(-1.14, 0.14, -1.96)]),
+        0.038, 0.040, 28, bronze_hi
+    );
+    tail_boss = cyl_y(-1.14, 0.02, 0.19, -1.96, 0.055, 0.052, 14, bronze_hi);
+
+    // Middle-rear strut lands cleanly on the inner bentside flange at t = 0.20 (z = -1.67)
+    t_mid_end = 0.20;
+    x_mid_end = lerp(bentside_inner_x(t_mid_end), bentside_x(t_mid_end), 0.30);
+    z_mid_end = z_at(t_mid_end);
+    strut_mid_rear = swept_strut(
+        spline([v3(-0.56, 0.14, 1.00), v3(-0.34, 0.15, -0.35), v3(x_mid_end, 0.12, z_mid_end)]),
+        0.038, 0.040, 28, bronze_hi
+    );
+
+    // Cross-bentside strut lands cleanly on the inner bentside flange at t = 0.56 (z = -0.266)
+    t_cross_end = 0.56;
+    x_cross_end = lerp(bentside_inner_x(t_cross_end), bentside_x(t_cross_end), 0.22);
+    z_cross_end = z_at(t_cross_end);
+    strut_cross_bentside = swept_strut(
+        spline([v3(-0.54, 0.14, 0.98), v3(-0.08, 0.15, 0.35), v3(x_cross_end, 0.125, z_cross_end)]),
+        0.040, 0.042, 24, bronze_hi
+    );
+
+    // Junction boss where the 3 struts meet
+    junction_boss = cyl_y(-0.58, 0.06, 0.185, 1.00, 0.065, 0.060, 14, bronze_hi);
+
+    // 6. Lightening Holes (Sound-hole Collars) centered inside the Bentside Flange + Tail
+    hole_ts = [0.68, 0.60, 0.49, 0.39, 0.29, 0.08];
+    hole_rs = [0.065, 0.072, 0.095, 0.090, 0.075, 0.090];
+    collars = combine(range(0, 6) |>> fn(i: int) -> Surface {
+        th = hole_ts[i];
+        ri = hole_rs[i];
+        ro = ri + 0.038;
+        cx = if i == 5 {
+            -0.92
+        } else {
+            lerp(bentside_inner_x(th), bentside_x(th) - 0.05, 0.52)
+        };
+        cz = if i == 5 { -2.20 } else { z_at(th) };
+        ring_collar(cx, cz, 0.09, 0.135, ri, ro, 24, bronze_hi)
+    });
+
+    // Dark recessed centers inside the lightening holes for depth contrast
+    hole_recesses = combine(range(0, 6) |>> fn(i: int) -> Surface {
+        th = hole_ts[i];
+        ri = hole_rs[i];
+        cx = if i == 5 {
+            -0.92
+        } else {
+            lerp(bentside_inner_x(th), bentside_x(th) - 0.05, 0.52)
+        };
+        cz = if i == 5 { -2.20 } else { z_at(th) };
+        cyl_y(cx, 0.04, 0.092, cz, ri - 0.002, ri - 0.002, 20, bronze_dark)
+    });
+
+    // 7. Curved Bass Hitch-Pin Bridge/Ledge (inside the rear-mid cavity, well inside bentside)
+    bass_bridge = swept_strut(
+        spline([v3(-0.52, 0.125, -1.78), v3(-0.24, 0.125, -1.52), v3(0.02, 0.125, -1.16)]),
+        0.022, 0.020, 20, bronze_hi
+    );
+
+    combine([
+        spine_rail, spine_top_lip,
+        bentside_plate, bentside_rim, rim_tabs,
+        apron, cross_bar, capo_bar, nose_blocks,
+        strut_tail_left, tail_boss, strut_mid_rear, strut_cross_bentside, junction_boss,
+        collars, hole_recesses, bass_bridge,
+    ]) |> material(roughness: 0.30, metallic: 0.80)
+}
+
+// --- Tuning Pins, Hitch Pins & Two-Tier Overstrung Strings ---
+fn pins_and_strings() -> Surface {
+    pin_col    = rgb(0.56, 0.42, 0.22);
+    treble_col = rgb(0.66, 0.60, 0.50);
+    bass_col   = rgb(0.60, 0.38, 0.19);
+
+    // Tuning pins in 5 bays across the front apron, 4 staggered rows deep
+    pins = combine(range(0, 76) |>> fn(i: int) -> Surface {
+        t = i / 75.0;
+        px = lerp(-1.12, 1.09, t);
+        // Skip positions directly on top of nose divider ribs
+        near_rib = abs(px + 0.82) < 0.042 || abs(px + 0.60) < 0.042
+                || abs(px + 0.15) < 0.036 || abs(px - 0.36) < 0.036
+                || abs(px - 0.74) < 0.036;
+        if near_rib {
+            box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, pin_col)
+        } else {
+            combine(range(0, 4) |>> fn(row: int) -> Surface {
+                pz = 1.11 + row * 0.068 + (i % 2) * 0.018;
+                px_off = px + (row - 1.5) * 0.006;
+                cyl_y(px_off, 0.085, 0.132, pz, 0.008, 0.0065, 6, pin_col)
+            })
+        }
+    }) |> material(roughness: 0.22, metallic: 0.88);
+
+    // Lower Tier: Treble & Tenor Strings (fanning from front-right/center toward tail & bentside)
+    // 56 courses, terminating cleanly at the inner edge of the bentside flange
+    treble_strings = combine(range(0, 56) |>> fn(i: int) -> Surface {
+        u = i / 55.0;
+        // Front anchor across bays 3, 4, 5 (x from -0.52 to +1.08)
+        x0 = lerp(-0.52, 1.08, u);
+        z0 = 1.06;
+        // Rear anchor along the inner bentside curve from tail (t=0.06) to front-mid bentside (t=0.76)
+        t_rear = lerp(0.06, 0.76, u);
+        x1 = bentside_inner_x(t_rear) + 0.02;
+        z1 = z_at(t_rear);
+        y_str = 0.112;
+        rod = rod_between(v3(x0, y_str, z0), v3(x1, y_str, z1), 0.0040, 5, treble_col);
+        // Hitch pin at rear termination
+        hpin = cyl_y(x1, 0.09, 0.132, z1, 0.0062, 0.0052, 5, pin_col);
+        combine([rod, hpin])
+    }) |> material(roughness: 0.16, metallic: 0.94);
+
+    // Upper Tier: Overstrung Bass Strings (crossing diagonally above treble strings!)
+    // Running from front-left bass bays (x = -1.10 to -0.25) to the rear bass hitch-pin bridge
+    bass_strings = combine(range(0, 26) |>> fn(i: int) -> Surface {
+        u = i / 25.0;
+        x0 = lerp(-1.10, -0.25, u);
+        z0 = 1.06;
+        // Terminate along the raised bass bridge: (-0.50, -1.76) -> (+0.01, -1.16)
+        x1 = lerp(-0.50, 0.01, u);
+        z1 = lerp(-1.76, -1.16, u);
+        y_str = 0.168; // Elevated above the treble/tenor strings and crossing struts
+        rod = rod_between(v3(x0, y_str, z0), v3(x1, 0.142, z1), 0.0060, 6, bass_col);
+        hpin = cyl_y(x1, 0.125, 0.160, z1, 0.0072, 0.0062, 5, pin_col);
+        combine([rod, hpin])
+    }) |> material(roughness: 0.22, metallic: 0.90);
+
+    combine([pins, treble_strings, bass_strings])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        harp_plate(),
+        pins_and_strings(),
+    ])
+}
