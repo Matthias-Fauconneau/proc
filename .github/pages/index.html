@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>μλ (ulam) — Interactive 3D Gallery</title>
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-hover: #1c222b;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    header {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 0.25rem 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .search {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.9rem;
+      outline: none;
+      width: 210px;
+      transition: border-color 0.15s;
+    }
+
+    .search:focus {
+      border-color: var(--accent);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.875rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: #484f58;
+    }
+
+    .btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    main {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 1.5rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1.1rem;
+    }
+
+    @media (max-width: 1080px) {
+      .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 480px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .thumb-wrap {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      background: #090c10;
+      overflow: hidden;
+    }
+
+    .thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.25s ease;
+    }
+
+    .card:hover .thumb-wrap img {
+      transform: scale(1.03);
+    }
+
+    .badge-3d {
+      position: absolute;
+      top: 0.6rem;
+      right: 0.6rem;
+      background: rgba(13, 17, 23, 0.78);
+      backdrop-filter: blur(4px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.18rem 0.48rem;
+      border-radius: 6px;
+      letter-spacing: 0.03em;
+    }
+
+    .card-body {
+      padding: 0.75rem 0.9rem;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .card-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-meta {
+      color: var(--muted);
+      font-size: 0.78rem;
+      white-space: nowrap;
+    }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 3rem 1rem;
+      display: none;
+    }
+
+    /* Modal 3D Viewer */
+    .modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 9, 13, 0.88);
+      backdrop-filter: blur(6px);
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+    }
+
+    .modal.open {
+      display: flex;
+    }
+
+    .modal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.75rem 1.25rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .modal-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .modal-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .modal-stats {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    .modal-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .viewer-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    model-viewer {
+      width: 100%;
+      height: 100%;
+      --poster-color: transparent;
+      background: radial-gradient(circle at 50% 45%, #1c2430 0%, #0b0e14 75%);
+    }
+
+    .nav-arrow {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 10;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(22, 27, 34, 0.82);
+      color: var(--text);
+      font-size: 1.25rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .nav-arrow:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+    }
+
+    .nav-prev { left: 1rem; }
+    .nav-next { right: 1rem; }
+
+    .hint-bar {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding: 0.4rem 1rem;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>μλ (ulam) — Interactive 3D Gallery</h1>
+      <p>Procedural geometry compiled directly to binary glTF 2.0 (.glb)</p>
+    </div>
+    <div class="header-actions">
+      <input id="search" class="search" type="search" placeholder="Filter models..." aria-label="Filter models" />
+      <a class="btn" href="https://github.com/Matthias-Fauconneau/ulam" target="_blank" rel="noopener">GitHub Repo</a>
+    </div>
+  </header>
+
+  <main>
+    <div id="grid" class="grid"></div>
+    <div id="empty" class="empty">No matching models.</div>
+  </main>
+
+  <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-bar">
+      <div class="modal-title-group">
+        <h2 id="modal-title" class="modal-title"></h2>
+        <span id="modal-stats" class="modal-stats"></span>
+      </div>
+      <div class="modal-controls">
+        <button id="btn-rotate" class="btn active" type="button">Auto-rotate</button>
+        <button id="btn-reset" class="btn" type="button">Reset view</button>
+        <a id="btn-download" class="btn" download>Download .glb</a>
+        <a id="btn-source" class="btn" target="_blank" rel="noopener">Source .ulam</a>
+        <button id="btn-close" class="btn" type="button" aria-label="Close">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="viewer-stage">
+      <button id="btn-prev" class="nav-arrow nav-prev" type="button" aria-label="Previous model">&#8592;</button>
+      <model-viewer
+        id="viewer"
+        camera-controls
+        auto-rotate
+        auto-rotate-delay="0"
+        rotation-per-second="18deg"
+        shadow-intensity="0.8"
+        exposure="1.05"
+        tone-mapping="neutral"
+        touch-action="pan-y"
+      ></model-viewer>
+      <button id="btn-next" class="nav-arrow nav-next" type="button" aria-label="Next model">&#8594;</button>
+    </div>
+    <div class="hint-bar">
+      Drag to orbit &middot; Scroll to zoom &middot; Right-drag to pan &middot; Arrow keys to switch models &middot; Esc to close
+    </div>
+  </div>
+
+  <script>
+    const MODELS = /*__GALLERY_DATA__*/[];
+
+    const REPO_BLOB = "https://github.com/Matthias-Fauconneau/ulam/blob/master/";
+    const grid = document.getElementById("grid");
+    const empty = document.getElementById("empty");
+    const search = document.getElementById("search");
+    const modal = document.getElementById("modal");
+    const viewer = document.getElementById("viewer");
+    const modalTitle = document.getElementById("modal-title");
+    const modalStats = document.getElementById("modal-stats");
+    const btnRotate = document.getElementById("btn-rotate");
+    const btnReset = document.getElementById("btn-reset");
+    const btnDownload = document.getElementById("btn-download");
+    const btnSource = document.getElementById("btn-source");
+    const btnClose = document.getElementById("btn-close");
+    const btnPrev = document.getElementById("btn-prev");
+    const btnNext = document.getElementById("btn-next");
+
+    let currentIndex = -1;
+
+    function formatTitle(stem) {
+      return stem
+        .split("_")
+        .map(w => (w === "dna" ? "DNA" : w.charAt(0).toUpperCase() + w.slice(1)))
+        .join(" ");
+    }
+
+    function formatTris(tris) {
+      if (!tris) return "";
+      return tris >= 1000 ? (tris / 1000).toFixed(1) + "k tris" : tris + " tris";
+    }
+
+    function formatSize(kb) {
+      if (kb >= 1024) return (kb / 1024).toFixed(2) + " MB";
+      return kb.toFixed(0) + " KB";
+    }
+
+    function renderGrid(filterText = "") {
+      const q = filterText.trim().toLowerCase();
+      grid.innerHTML = "";
+      let shown = 0;
+
+      MODELS.forEach((m, idx) => {
+        const title = formatTitle(m.name);
+        if (q && !title.toLowerCase().includes(q) && !m.name.toLowerCase().includes(q)) {
+          return;
+        }
+        shown++;
+        const card = document.createElement("article");
+        card.className = "card";
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        card.setAttribute("aria-label", `Inspect ${title} in 3D`);
+        card.innerHTML = `
+          <div class="thumb-wrap">
+            <img src="${m.poster}" alt="${title}" loading="lazy" />
+            <span class="badge-3d">3D GLB</span>
+          </div>
+          <div class="card-body">
+            <span class="card-title">${title}</span>
+            <span class="card-meta">${formatTris(m.triangles)} &middot; ${formatSize(m.size_kb)}</span>
+          </div>
+        `;
+        card.addEventListener("click", () => openModel(idx));
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openModel(idx);
+          }
+        });
+        grid.appendChild(card);
+      });
+
+      empty.style.display = shown === 0 ? "block" : "none";
+    }
+
+    function openModel(idx, updateHash = true) {
+      if (idx < 0 || idx >= MODELS.length) return;
+      currentIndex = idx;
+      const m = MODELS[idx];
+      const title = formatTitle(m.name);
+
+      modalTitle.textContent = title;
+      const parts = [];
+      if (m.vertices) parts.push(`${m.vertices.toLocaleString()} vertices`);
+      if (m.triangles) parts.push(`${m.triangles.toLocaleString()} triangles`);
+      parts.push(formatSize(m.size_kb));
+      modalStats.textContent = parts.join(" · ");
+
+      viewer.setAttribute("poster", m.poster);
+      viewer.setAttribute("src", m.glb);
+      viewer.setAttribute("alt", `3D model of ${title}`);
+      viewer.cameraOrbit = "auto auto auto";
+      viewer.cameraTarget = "auto auto auto";
+
+      btnDownload.href = m.glb;
+      btnDownload.download = m.glb;
+      btnSource.href = REPO_BLOB + m.source;
+
+      modal.classList.add("open");
+      document.body.style.overflow = "hidden";
+
+      if (updateHash && location.hash !== "#" + m.name) {
+        history.replaceState(null, "", "#" + m.name);
+      }
+    }
+
+    function closeModal() {
+      modal.classList.remove("open");
+      document.body.style.overflow = "";
+      viewer.removeAttribute("src");
+      currentIndex = -1;
+      if (location.hash) {
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+    }
+
+    function stepModel(delta) {
+      if (currentIndex < 0 || MODELS.length === 0) return;
+      const next = (currentIndex + delta + MODELS.length) % MODELS.length;
+      openModel(next);
+    }
+
+    btnRotate.addEventListener("click", () => {
+      const active = viewer.hasAttribute("auto-rotate");
+      if (active) {
+        viewer.removeAttribute("auto-rotate");
+        btnRotate.classList.remove("active");
+      } else {
+        viewer.setAttribute("auto-rotate", "");
+        btnRotate.classList.add("active");
+      }
+    });
+
+    btnReset.addEventListener("click", () => {
+      viewer.cameraOrbit = "auto auto auto";
+      viewer.cameraTarget = "auto auto auto";
+      viewer.jumpCameraToGoal();
+    });
+
+    btnClose.addEventListener("click", closeModal);
+    btnPrev.addEventListener("click", () => stepModel(-1));
+    btnNext.addEventListener("click", () => stepModel(1));
+
+    document.addEventListener("keydown", (e) => {
+      if (!modal.classList.contains("open")) return;
+      if (e.key === "Escape") closeModal();
+      else if (e.key === "ArrowLeft") stepModel(-1);
+      else if (e.key === "ArrowRight") stepModel(1);
+    });
+
+    search.addEventListener("input", () => renderGrid(search.value));
+
+    function openFromHash() {
+      const name = location.hash.replace(/^#/, "");
+      if (!name) return;
+      const idx = MODELS.findIndex(m => m.name === name);
+      if (idx >= 0) openModel(idx, false);
+    }
+
+    window.addEventListener("hashchange", openFromHash);
+
+    renderGrid();
+    openFromHash();
+  </script>
+</body>
+</html>

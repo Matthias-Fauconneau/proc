@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p _site
           python3 - <<'PY'
-          import html
+          import json
           import os
           import re
           import subprocess
@@ -46,14 +46,17 @@ jobs:
           if not gallery_match:
               raise RuntimeError("Could not find gallery <table> in README.md")
 
-          scripts = re.findall(r'href="(examples/[^"]+\.ulam)"', gallery_match.group(0))
-          if not scripts:
+          entries = re.findall(
+              r'href="(examples/[^"]+\.ulam)"><img src="([^"]+)"',
+              gallery_match.group(0),
+          )
+          if not entries:
               raise RuntimeError("No .ulam scripts found in README.md gallery")
 
           ulam_bin = os.path.abspath("target/release/ulam")
-          rows = []
+          models = []
 
-          for script_path in scripts:
+          for script_path, poster_url in entries:
               script_dir = os.path.dirname(script_path)
               stem = os.path.splitext(os.path.basename(script_path))[0]
               out_glb = os.path.abspath(os.path.join("_site", f"{stem}.glb"))
@@ -71,24 +74,34 @@ jobs:
               ]
               cmd = [ulam_bin, *modules, "-o", out_glb]
               print("Running:", " ".join(cmd), flush=True)
-              subprocess.run(cmd, check=True)
+              proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+              print(proc.stdout, end="", flush=True)
 
-              size_kb = os.path.getsize(out_glb) / 1024.0
-              rows.append((stem, f"{stem}.glb", size_kb))
+              stats = re.search(r"\((\d+)\s+vertices,\s+(\d+)\s+triangles\)", proc.stdout)
+              vertices = int(stats.group(1)) if stats else 0
+              triangles = int(stats.group(2)) if stats else 0
+              size_kb = round(os.path.getsize(out_glb) / 1024.0, 1)
 
+              models.append({
+                  "name": stem,
+                  "source": script_path,
+                  "glb": f"{stem}.glb",
+                  "poster": poster_url,
+                  "vertices": vertices,
+                  "triangles": triangles,
+                  "size_kb": size_kb,
+              })
+
+          with open(".github/pages/index.html", "r", encoding="utf-8") as f:
+              template = f.read()
+
+          marker = "/*__GALLERY_DATA__*/[]"
+          if marker not in template:
+              raise RuntimeError("Template missing /*__GALLERY_DATA__*/[] marker")
+
+          rendered = template.replace(marker, json.dumps(models, indent=2), 1)
           with open("_site/index.html", "w", encoding="utf-8") as f:
-              f.write("<!doctype html>\n<html lang=\"en\">\n<head>\n")
-              f.write("  <meta charset=\"utf-8\" />\n")
-              f.write("  <title>ulam Gallery GLBs</title>\n")
-              f.write("  <style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid #ddd}</style>\n")
-              f.write("</head>\n<body>\n")
-              f.write("  <h1>ulam README Gallery GLBs</h1>\n")
-              f.write("  <table>\n    <thead><tr><th>Example</th><th>GLB</th><th>Size</th></tr></thead>\n    <tbody>\n")
-              for stem, filename, size_kb in rows:
-                  s = html.escape(stem)
-                  fn = html.escape(filename)
-                  f.write(f"      <tr><td>{s}</td><td><a href=\"{fn}\">{fn}</a></td><td>{size_kb:.1f} KB</td></tr>\n")
-              f.write("    </tbody>\n  </table>\n</body>\n</html>\n")
+              f.write(rendered)
           PY
 
       - name: Setup Pages
