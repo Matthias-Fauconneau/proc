@@ -2,4 +2,5 @@
 
 - **Never delete files** in this repository (`rm`, `git rm`, or removing existing examples, assets, docs, or source files). Always preserve existing files unless explicitly instructed to delete a specific file.
 - When adding a new `.ulam` example, create a new file in `examples/`, compile it to `.glb` (`cargo run --release -- examples/<name>.ulam`), and save its best render alongside it (`glbviewer --output examples/<name>.png --size 1280x960 --view <VIEW> examples/<name>.glb`), leaving all existing examples untouched.
+- **Multi-module `.ulam` composition**: To build a composite example that depends on an existing `.ulam` file (e.g., `cargo run --release -- examples/<base>.ulam examples/<composite>.ulam`), do **not** redeclare `type` aliases already defined in `<base>.ulam` (duplicate type aliases error), and define a new `fn main` in `<composite>.ulam` to shadow the base module's `main` while reusing its helpers and surface builders.
 - **Never complicate a `.ulam` script to pose it** (e.g., adding tilt/rotation transforms just for framing). Keep models in clean canonical object-space coordinates and pose using `glbviewer --view <YAW,PITCH[,ROLL]>` instead.

@@ -1,0 +1,263 @@
+// Complete Steinway Concert Grand Piano
+// Depends on `examples/steinway_harp.ulam` for the cast-iron harp, lightening holes,
+// 3-way struts, tuning pins, and overstrung bass/treble strings.
+//
+// Compile with:
+//   cargo run --release -- examples/steinway_harp.ulam examples/steinway_piano.ulam
+
+// --- Sitka Spruce Soundboard (visible beneath the harp & through lightening holes) ---
+fn soundboard(y_top: float) -> Surface {
+    spruce = rgb(0.68, 0.44, 0.18);
+    gridmesh(res_u: 56, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        z = z_at(u);
+        x_r = bentside_x(u) - 0.02;
+        x = lerp(-1.20, x_r, v);
+        grain = 0.025 * sin(x * 46.0) + 0.012 * cos(z * 18.0);
+        (position: v3(x, y_top, z), color: rgb(spruce.r + grain, spruce.g + grain * 0.7, spruce.b))
+    }) |> material(roughness: 0.35, metallic: 0.0)
+}
+
+// --- Ebony Lacquered Grand Piano Case, Legs & Pedal Lyre ---
+fn piano_case(y_base: float) -> Surface {
+    lacquer  = rgb(0.008, 0.008, 0.010);
+    mahogany = rgb(0.20, 0.045, 0.015);
+    brass    = rgb(0.70, 0.50, 0.16);
+    gold     = rgb(0.76, 0.56, 0.18);
+
+    y_bot = y_base - 0.20; // 1.28
+    y_rim = y_base + 0.36; // 1.84
+
+    // Curved bentside outer rim with thickness (wraps from tail z=-2.50 to front cheek z=+1.45)
+    rim_right = gridmesh(res_u: 64, res_v: 5, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        x_in = bentside_x(u) - 0.01;
+        x_out = bentside_x(u) + 0.055;
+        x = if v < 0.25 {
+            x_in
+        } else if v < 0.75 {
+            lerp(x_in, x_out, (v - 0.25) / 0.5)
+        } else {
+            x_out
+        };
+        y = if v < 0.25 {
+            lerp(y_bot, y_rim, v / 0.25)
+        } else if v < 0.75 {
+            y_rim
+        } else {
+            lerp(y_rim, y_bot, (v - 0.75) / 0.25)
+        };
+        (position: v3(x, y, z), color: lacquer)
+    });
+
+    // Straight left spine rim + bottom plate
+    rim_left = box_mesh(-1.29, -1.21, y_bot, y_rim, -2.50, 1.46, lacquer);
+    // Warm mahogany inner rim liner along the bentside & tail
+    inner_liner = gridmesh(res_u: 56, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.48, 1.44, u);
+        x = bentside_x(u) - 0.012;
+        y = lerp(y_base + 0.08, y_rim - 0.01, v);
+        (position: v3(x, y, z), color: mahogany)
+    }) |> material(roughness: 0.22, metallic: 0.0);
+    // Brass lid hinges along left spine
+    hinges = combine([
+        box_mesh(-1.30, -1.22, y_rim - 0.02, y_rim + 0.01, -1.82, -1.68, brass),
+        box_mesh(-1.30, -1.22, y_rim - 0.02, y_rim + 0.01,  0.32,  0.46, brass),
+    ]) |> material(roughness: 0.24, metallic: 0.90);
+    bottom_plate = gridmesh(res_u: 56, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        x = lerp(-1.28, bentside_x(u) + 0.05, v);
+        (position: v3(x, y_bot, z), color: lacquer)
+    });
+
+    // Keybed, cheek blocks, fallboard, and music desk (compact realistic keyboard depth)
+    keybed    = box_mesh(-1.29, 1.24, y_bot - 0.04, y_base - 0.02, 1.44, 1.97, lacquer);
+    cheek_l   = box_mesh(-1.29, -1.17, y_base - 0.02, y_base + 0.22, 1.44, 1.97, lacquer);
+    cheek_r   = box_mesh( 1.13,  1.24, y_base - 0.02, y_base + 0.22, 1.44, 1.97, lacquer);
+    fallboard = box_mesh(-1.18, 1.14, y_base + 0.04, y_base + 0.28, 1.52, 1.59, lacquer);
+    // Subtle gold Steinway emblem bar on fallboard
+    emblem    = box_mesh(-0.14, 0.14, y_base + 0.16, y_base + 0.185, 1.585, 1.598, gold)
+        |> material(roughness: 0.24, metallic: 0.90);
+
+    // Music desk (propped behind fallboard)
+    music_ledge = box_mesh(-0.62, 0.62, y_base + 0.28, y_base + 0.31, 1.38, 1.52, lacquer);
+    music_back  = box_mesh(-0.60, 0.60, y_base + 0.31, y_base + 0.56, 1.35, 1.38, lacquer);
+
+    // 3 Classic Steinway Legs (square upper block + tapered shaft + brass caster)
+    leg_xs = [-1.04, 1.04, -0.45];
+    leg_zs = [1.54, 1.54, -1.85];
+    legs = combine(range(0, 3) |>> fn(i: int) -> Surface {
+        lx = leg_xs[i];
+        lz = leg_zs[i];
+        cap_block = box_mesh(lx - 0.10, lx + 0.10, y_bot - 0.22, y_bot, lz - 0.10, lz + 0.10, lacquer);
+        shaft = cyl_y(lx, 0.10, y_bot - 0.22, lz, 0.052, 0.088, 12, lacquer);
+        combine([cap_block, shaft])
+    });
+    casters = combine(range(0, 3) |>> fn(i: int) -> Surface {
+        lx = leg_xs[i];
+        lz = leg_zs[i];
+        cup = cyl_y(lx, 0.05, 0.11, lz, 0.058, 0.054, 12, brass);
+        wheel = cyl_y(lx, 0.00, 0.05, lz, 0.045, 0.045, 10, brass);
+        combine([cup, wheel])
+    }) |> material(roughness: 0.22, metallic: 0.90);
+
+    // Pedal Lyre & 3 Brass Pedals
+    lyre = combine([
+        box_mesh(-0.18, -0.11, 0.12, y_bot - 0.02, 1.14, 1.22, lacquer),
+        box_mesh( 0.11,  0.18, 0.12, y_bot - 0.02, 1.14, 1.22, lacquer),
+        box_mesh(-0.24,  0.24, 0.08, 0.17, 1.10, 1.26, lacquer),
+        rod_between(v3(-0.14, 0.22, 1.14), v3(-0.24, y_bot - 0.04, 0.72), 0.022, 8, lacquer),
+        rod_between(v3( 0.14, 0.22, 1.14), v3( 0.24, y_bot - 0.04, 0.72), 0.022, 8, lacquer),
+    ]);
+    pedals = combine([
+        box_mesh(-0.14, -0.09, 0.08, 0.115, 1.26, 1.44, brass),
+        box_mesh(-0.025, 0.025, 0.08, 0.115, 1.26, 1.44, brass),
+        box_mesh( 0.09,  0.14, 0.08, 0.115, 1.26, 1.44, brass),
+    ]) |> material(roughness: 0.22, metallic: 0.92);
+
+    lacquered = combine([
+        rim_right, rim_left, bottom_plate,
+        keybed, cheek_l, cheek_r, fallboard,
+        music_ledge, music_back,
+        legs, lyre,
+    ]) |> material(roughness: 0.05, metallic: 0.10);
+
+    combine([lacquered, inner_liner, hinges, emblem, casters, pedals])
+}
+
+// --- Propped-Open Lacquered Lid & Brass Prop Stick ---
+fn piano_lid(y_base: float) -> Surface {
+    lacquer = rgb(0.008, 0.008, 0.010);
+    brass   = rgb(0.70, 0.50, 0.16);
+
+    y_hinge = y_base + 0.36; // 1.84
+    x_hinge = -1.25;
+    tilt = 0.62; // ~35.5 degrees open
+    ct = cos(tilt);
+    st = sin(tilt);
+    lid_t = 0.046;
+    nx = -st;
+    ny = ct;
+
+    lid_bot = gridmesh(res_u: 56, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        lx = lerp(0.0, bentside_x(u) + 0.05 - x_hinge, v);
+        (position: v3(x_hinge + lx * ct, y_hinge + lx * st, z), color: lacquer)
+    });
+
+    lid_top = gridmesh(res_u: 56, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        lx = lerp(0.0, bentside_x(u) + 0.05 - x_hinge, v);
+        (position: v3(x_hinge + lx * ct + nx * lid_t, y_hinge + lx * st + ny * lid_t, z), color: lacquer)
+    });
+
+    edge_right = gridmesh(res_u: 56, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        lx = bentside_x(u) + 0.05 - x_hinge;
+        (position: v3(x_hinge + lx * ct + nx * lid_t * v, y_hinge + lx * st + ny * lid_t * v, z), color: lacquer)
+    });
+
+    edge_left = gridmesh(res_u: 4, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.50, 1.46, u);
+        (position: v3(x_hinge + nx * lid_t * v, y_hinge + ny * lid_t * v, z), color: lacquer)
+    });
+
+    edge_front = gridmesh(res_u: 4, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        lx = lerp(0.0, bentside_x(1.0) + 0.05 - x_hinge, u);
+        (position: v3(x_hinge + lx * ct + nx * lid_t * v, y_hinge + lx * st + ny * lid_t * v, 1.46), color: lacquer)
+    });
+
+    lid_mesh = combine([lid_bot, lid_top, edge_right, edge_left, edge_front])
+        |> material(roughness: 0.05, metallic: 0.10);
+
+    // Brass prop stick supporting the open lid from the inner bentside rim
+    prop_lx = (0.95 - x_hinge) * 0.90;
+    prop = rod_between(
+        v3(0.95, y_base + 0.14, 0.72),
+        v3(x_hinge + prop_lx * ct, y_hinge + prop_lx * st, 0.72),
+        0.024, 10, brass
+    ) |> material(roughness: 0.24, metallic: 0.90);
+
+    combine([lid_mesh, prop])
+}
+
+// --- 88-Key Ivory & Ebony Keyboard (52 White + 36 Black, A0..C8) ---
+fn keyboard(y_base: float) -> Surface {
+    ivory    = rgb(0.95, 0.93, 0.87);
+    ebony    = rgb(0.006, 0.006, 0.008);
+    lacquer  = rgb(0.008, 0.008, 0.010);
+    felt_red = rgb(0.54, 0.03, 0.03);
+
+    // 52 White Ivory Keys (A0..C8) with realistic compact grand-piano key length
+    white_keys = combine(range(0, 52) |>> fn(i: int) -> Surface {
+        x0 = lerp(-1.165, 1.125, i / 52.0) + 0.0022;
+        x1 = lerp(-1.165, 1.125, (i + 1) / 52.0) - 0.0022;
+        box_mesh(x0, x1, y_base - 0.02, y_base + 0.042, 1.59, 1.93, ivory)
+    }) |> material(roughness: 0.20, metallic: 0.0);
+
+    // 36 Tapered Ebony Black Keys (sharps/flats) with sloped front bevel
+    black_keys = combine(range(0, 51) |>> fn(i: int) -> Surface {
+        has_sharp = if i == 0 {
+            true
+        } else if i == 1 {
+            false
+        } else {
+            m = (i - 2) % 7;
+            m != 2 && m != 6
+        };
+        if has_sharp {
+            cx = lerp(-1.165, 1.125, (i + 1) / 52.0);
+            // Main body + slightly narrower tapered top + sloped front (~62% of white key length)
+            base_box = box_mesh(cx - 0.011, cx + 0.011, y_base + 0.038, y_base + 0.068, 1.59, 1.80, ebony);
+            top_box  = box_mesh(cx - 0.009, cx + 0.009, y_base + 0.068, y_base + 0.082, 1.59, 1.785, ebony);
+            combine([base_box, top_box])
+        } else {
+            box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ebony)
+        }
+    }) |> material(roughness: 0.16, metallic: 0.0);
+
+    // Front ebony keyslip rail + red felt nameboard strip behind keys
+    keyslip = box_mesh(-1.17, 1.13, y_base - 0.02, y_base + 0.028, 1.935, 1.97, lacquer)
+        |> material(roughness: 0.06, metallic: 0.10);
+    nameboard_felt = box_mesh(-1.165, 1.125, y_base + 0.042, y_base + 0.056, 1.59, 1.615, felt_red)
+        |> material(roughness: 0.88, metallic: 0.0);
+
+    combine([white_keys, black_keys, keyslip, nameboard_felt])
+}
+
+// --- Black Felt Damper Heads (Bass & Tenor) ---
+fn damper_felt(y_base: float) -> Surface {
+    damper_col = rgb(0.03, 0.03, 0.035);
+    // ~42 individual damper blocks across bass and tenor (skipping the strut lines)
+    combine(range(0, 42) |>> fn(i: int) -> Surface {
+        t = i / 41.0;
+        dx = lerp(-1.12, 0.46, t);
+        near_strut = abs(dx + 0.58) < 0.045 || abs(dx - 0.06) < 0.035;
+        if near_strut {
+            box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, damper_col)
+        } else {
+            box_mesh(dx - 0.012, dx + 0.012, y_base + 0.145, y_base + 0.195, 0.78, 0.92, damper_col)
+        }
+    }) |> material(roughness: 0.85, metallic: 0.0)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    y_harp = 1.48;
+    harp_frame = (
+        position: v3(0.0, y_harp, 0.0),
+        tangent:  v3(0.0, 1.0, 0.0),
+        normal:   v3(1.0, 0.0, 0.0),
+        binormal: v3(0.0, 0.0, 1.0),
+        scale:    v3(1.0, 1.0, 1.0),
+    );
+    harp = combine([harp_plate(), pins_and_strings()]) |> place(on: harp_frame);
+
+    combine([
+        piano_case(y_harp),
+        soundboard(y_harp - 0.015),
+        harp,
+        damper_felt(y_harp),
+        piano_lid(y_harp),
+        keyboard(y_harp),
+    ])
+}

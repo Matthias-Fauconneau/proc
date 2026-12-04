@@ -239,15 +239,15 @@ fn harp_plate() -> Surface {
         (position: v3(x, y, z), color: bronze_hi)
     });
 
-    // Small mounting-bolt ear tabs along the outer bentside rim
-    rim_tabs = combine(range(0, 11) |>> fn(i: int) -> Surface {
+    // Silver/steel mounting bolts spaced around the outer bentside flange
+    rim_bolts = combine(range(0, 11) |>> fn(i: int) -> Surface {
         t = lerp(0.08, 0.88, i / 10.0);
-        tx = bentside_x(t) + 0.02;
+        tx = bentside_x(t) - 0.05;
         tz = z_at(t);
-        ear = cyl_y(tx, 0.04, 0.085, tz, 0.026, 0.024, 8, bronze_hi);
-        hole = cyl_y(tx, 0.085, 0.090, tz, 0.010, 0.010, 6, bronze_dark);
-        combine([ear, hole])
-    });
+        bolt = cyl_y(tx, 0.088, 0.108, tz, 0.022, 0.020, 8, rgb(0.68, 0.70, 0.72));
+        ear  = cyl_y(bentside_x(t) + 0.015, 0.04, 0.085, tz, 0.024, 0.022, 8, bronze_hi);
+        combine([bolt, ear])
+    }) |> material(roughness: 0.20, metallic: 0.90);
 
     // 3. Front Pinblock Apron (z = 1.00..1.45) + Transverse Cross-Bar (z = 0.98..1.08)
     apron = box_mesh(-1.18, 1.18, 0.02, 0.085, 1.02, 1.44, bronze_main);
@@ -272,33 +272,42 @@ fn harp_plate() -> Surface {
         combine([foot, bolt, rib])
     });
 
-    // 5. Iconic 3-Way Radiating Structural Struts from the Nose-3 Junction (-0.60, 0.14, 1.01)
+    // 5. Iconic Model B Radiating Struts + 2 Vertical Treble Struts
+    // Left-most strut from junction (-0.58, 1.00) to tail-left corner (-1.12, -2.02)
     strut_tail_left = swept_strut(
-        spline([v3(-0.60, 0.14, 1.01), v3(-0.86, 0.15, -0.45), v3(-1.14, 0.14, -1.96)]),
-        0.038, 0.040, 28, bronze_hi
+        spline([v3(-0.58, 0.14, 1.00), v3(-0.88, 0.15, -0.52), v3(-1.12, 0.14, -2.02)]),
+        0.036, 0.038, 28, bronze_hi
     );
-    tail_boss = cyl_y(-1.14, 0.02, 0.19, -1.96, 0.055, 0.052, 14, bronze_hi);
+    tail_boss = cyl_y(-1.12, 0.02, 0.19, -2.02, 0.052, 0.050, 14, bronze_hi);
 
-    // Middle-rear strut lands cleanly on the inner bentside flange at t = 0.20 (z = -1.67)
-    t_mid_end = 0.20;
-    x_mid_end = lerp(bentside_inner_x(t_mid_end), bentside_x(t_mid_end), 0.30);
-    z_mid_end = z_at(t_mid_end);
-    strut_mid_rear = swept_strut(
-        spline([v3(-0.56, 0.14, 1.00), v3(-0.34, 0.15, -0.35), v3(x_mid_end, 0.12, z_mid_end)]),
-        0.038, 0.040, 28, bronze_hi
+    // Middle-left strut from junction (-0.58, 1.00) up to right of tail hole (-0.72, -2.18)
+    strut_mid_tail = swept_strut(
+        spline([v3(-0.58, 0.14, 1.00), v3(-0.74, 0.15, -0.55), v3(-0.72, 0.13, -2.18)]),
+        0.036, 0.038, 28, bronze_hi
     );
 
-    // Cross-bentside strut lands cleanly on the inner bentside flange at t = 0.56 (z = -0.266)
-    t_cross_end = 0.56;
-    x_cross_end = lerp(bentside_inner_x(t_cross_end), bentside_x(t_cross_end), 0.22);
+    // Diagonal strut from junction (-0.56, 0.98) up-right to bentside flange between holes 4 & 5
+    t_cross_end = 0.54;
+    x_cross_end = lerp(bentside_inner_x(t_cross_end), bentside_x(t_cross_end), 0.18);
     z_cross_end = z_at(t_cross_end);
     strut_cross_bentside = swept_strut(
-        spline([v3(-0.54, 0.14, 0.98), v3(-0.08, 0.15, 0.35), v3(x_cross_end, 0.125, z_cross_end)]),
-        0.040, 0.042, 24, bronze_hi
+        spline([v3(-0.56, 0.14, 0.98), v3(-0.18, 0.15, 0.40), v3(x_cross_end, 0.125, z_cross_end)]),
+        0.036, 0.038, 24, bronze_hi
     );
 
-    // Junction boss where the 3 struts meet
-    junction_boss = cyl_y(-0.58, 0.06, 0.185, 1.00, 0.065, 0.060, 14, bronze_hi);
+    // Two vertical/longitudinal treble struts from front cross-bar (z=1.00) back to diagonal/bentside
+    strut_treble_mid = swept_strut(
+        spline([v3(0.06, 0.14, 1.00), v3(0.06, 0.145, 0.42), v3(0.06, 0.13, -0.02)]),
+        0.028, 0.030, 16, bronze_hi
+    );
+    strut_treble_right = swept_strut(
+        spline([v3(0.50, 0.14, 1.00), v3(0.50, 0.145, 0.56), v3(0.50, 0.125, 0.16)]),
+        0.028, 0.030, 16, bronze_hi
+    );
+
+    // Junction boss where the 3 struts meet + mid-strut pin boss
+    junction_boss = cyl_y(-0.58, 0.06, 0.185, 1.00, 0.062, 0.058, 14, bronze_hi);
+    mid_boss      = cyl_y(-0.88, 0.08, 0.185, -0.52, 0.042, 0.040, 12, bronze_hi);
 
     // 6. Lightening Holes (Sound-hole Collars) centered inside the Bentside Flange + Tail
     hole_ts = [0.68, 0.60, 0.49, 0.39, 0.29, 0.08];
@@ -331,24 +340,52 @@ fn harp_plate() -> Surface {
 
     // 7. Curved Bass Hitch-Pin Bridge/Ledge (inside the rear-mid cavity, well inside bentside)
     bass_bridge = swept_strut(
-        spline([v3(-0.52, 0.125, -1.78), v3(-0.24, 0.125, -1.52), v3(0.02, 0.125, -1.16)]),
-        0.022, 0.020, 20, bronze_hi
+        spline([v3(-0.58, 0.125, -1.86), v3(-0.26, 0.125, -1.52), v3(0.02, 0.125, -1.16)]),
+        0.022, 0.020, 20, rgb(0.28, 0.16, 0.06)
+    );
+
+    // Curved Maple/Ebony-Capped Soundboard Treble Bridge (underneath treble/tenor strings)
+    treble_bridge = swept_strut(
+        spline([
+            v3(-0.62, 0.095, -1.85),
+            v3(-0.18, 0.095, -0.75),
+            v3( 0.36, 0.095,  0.18),
+            v3( 0.98, 0.095,  0.72),
+        ]),
+        0.024, 0.018, 32, rgb(0.26, 0.14, 0.05)
     );
 
     combine([
         spine_rail, spine_top_lip,
-        bentside_plate, bentside_rim, rim_tabs,
+        bentside_plate, bentside_rim, rim_bolts,
         apron, cross_bar, capo_bar, nose_blocks,
-        strut_tail_left, tail_boss, strut_mid_rear, strut_cross_bentside, junction_boss,
-        collars, hole_recesses, bass_bridge,
+        strut_tail_left, tail_boss, strut_mid_tail, strut_cross_bentside,
+        strut_treble_mid, strut_treble_right, junction_boss, mid_boss,
+        collars, hole_recesses, bass_bridge, treble_bridge,
     ]) |> material(roughness: 0.30, metallic: 0.80)
 }
 
-// --- Tuning Pins, Hitch Pins & Two-Tier Overstrung Strings ---
+// --- Tuning Pins, Hitch Pins, Red Felt Braids & Two-Tier Overstrung Strings ---
 fn pins_and_strings() -> Surface {
-    pin_col    = rgb(0.56, 0.42, 0.22);
-    treble_col = rgb(0.66, 0.60, 0.50);
-    bass_col   = rgb(0.60, 0.38, 0.19);
+    pin_col    = rgb(0.68, 0.70, 0.72);
+    felt_red   = rgb(0.56, 0.03, 0.03);
+    treble_col = rgb(0.72, 0.66, 0.56);
+    bass_col   = rgb(0.62, 0.36, 0.15);
+
+    // Front red felt agraffe/stringing strip behind tuning pins
+    front_felt = box_mesh(-1.12, 1.09, 0.088, 0.105, 1.04, 1.08, felt_red)
+        |> material(roughness: 0.88, metallic: 0.0);
+
+    // Rear red felt hitch-pin braid hugging the inner bentside & tail flange
+    rear_felt = swept_strut(
+        spline([
+            v3(bentside_inner_x(0.07) + 0.03, 0.105, z_at(0.07)),
+            v3(bentside_inner_x(0.14) + 0.03, 0.105, z_at(0.14)),
+            v3(bentside_inner_x(0.22) + 0.03, 0.105, z_at(0.22)),
+            v3(bentside_inner_x(0.32) + 0.03, 0.105, z_at(0.32)),
+        ]),
+        0.015, 0.009, 24, felt_red
+    ) |> material(roughness: 0.88, metallic: 0.0);
 
     // Tuning pins in 5 bays across the front apron, 4 staggered rows deep
     pins = combine(range(0, 76) |>> fn(i: int) -> Surface {
@@ -393,16 +430,16 @@ fn pins_and_strings() -> Surface {
         u = i / 25.0;
         x0 = lerp(-1.10, -0.25, u);
         z0 = 1.06;
-        // Terminate along the raised bass bridge: (-0.50, -1.76) -> (+0.01, -1.16)
-        x1 = lerp(-0.50, 0.01, u);
-        z1 = lerp(-1.76, -1.16, u);
+        // Terminate along the raised bass bridge: (-0.58, -1.86) -> (+0.02, -1.16)
+        x1 = lerp(-0.56, 0.01, u);
+        z1 = lerp(-1.84, -1.16, u);
         y_str = 0.168; // Elevated above the treble/tenor strings and crossing struts
         rod = rod_between(v3(x0, y_str, z0), v3(x1, 0.142, z1), 0.0060, 6, bass_col);
         hpin = cyl_y(x1, 0.125, 0.160, z1, 0.0072, 0.0062, 5, pin_col);
         combine([rod, hpin])
     }) |> material(roughness: 0.22, metallic: 0.90);
 
-    combine([pins, treble_strings, bass_strings])
+    combine([front_felt, rear_felt, pins, treble_strings, bass_strings])
 }
 
 // --- Assembly ---
