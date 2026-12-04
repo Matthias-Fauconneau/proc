@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam spacecraft.ulam
 // Procedural Deep-Space Probe & Solar Array Spacecraft
 // Demonstrates parabolic high-gain dish antenna with tripod feed horn,
 // crinkled gold Kapton MLI bus, gridded solar wings, magnetometer boom,

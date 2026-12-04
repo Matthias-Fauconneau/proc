@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam european_beech.ulam
 // Procedural European Beech (Fagus sylvatica)
 // Features:
 // - Smooth silvery-grey bark with subtle horizontal lenticels and mossy base

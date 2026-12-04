@@ -32,7 +32,7 @@ impl<'t> Environment<'t> {
 					span: arg.expr.span,
 				})
 			})
-			.try_collect()?)
+			.collect::<Result<Vec<_>>>()?)
 	}
 }
 
@@ -309,7 +309,7 @@ impl<'t> Environment<'t> {
 				value: Spanned::new(val, arg.inner.expr.span),
 				span: full_span
 			})
-		}).try_collect()
+		}).collect()
 	}
 
 	/// Dispatches execution to a callable `Value<'t>` using pre-evaluated arguments.

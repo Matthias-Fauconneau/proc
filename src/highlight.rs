@@ -50,7 +50,7 @@ mod tests {
 
 	#[test]
 	fn loads_embedded_ulam_syntax_and_highlights() {
-		let sample = "// comment\ntype Vec3 = (x: float, y: float, z: float);\nfn main() -> Surface { combine([]) }\n";
+		let sample = "#!/usr/bin/env ulam common.ulam example.ulam\n// comment\ntype Vec3 = (x: float, y: float, z: float);\nfn main() -> Surface { combine([]) }\n";
 		let highlighted = highlight_to_ansi(sample);
 		assert!(highlighted.contains("\x1b[38;2;"), "expected 24-bit ANSI escapes");
 		assert!(highlighted.ends_with("\x1b[0m"));

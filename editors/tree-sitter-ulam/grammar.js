@@ -29,6 +29,7 @@ module.exports = grammar({
     comment: $ => token(choice(
       seq('//', /[^\n]*/),
       seq('--', /[^\n]*/),
+      seq('#', /[^\n]*/),
     )),
 
     _item: $ => choice(

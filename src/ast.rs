@@ -52,7 +52,7 @@ impl<'t> fmt::Display for TypeKind<'t> {
 			Float => write!(f, "float"),
 			Bool => write!(f, "bool"),
 			Function { .. } => write!(f, "fn"),
-			List(Spanned{inner, .. }) => write!(f, "[{}]", inner),
+			List(ty) => write!(f, "[{}]", ty.inner),
 			Record(fields) => {
 				write!(f, "{{ ")?;
 				for (i, (name, ty)) in fields.iter().enumerate() {

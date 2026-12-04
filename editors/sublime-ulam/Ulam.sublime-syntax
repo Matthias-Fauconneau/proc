@@ -23,6 +23,8 @@ contexts:
       scope: comment.line.double-slash.ulam
     - match: --.*$
       scope: comment.line.double-dash.ulam
+    - match: '#.*$'
+      scope: comment.line.number-sign.ulam
 
   declarations:
     - match: \b(type)\s+([a-zA-Z_][a-zA-Z0-9_]*)

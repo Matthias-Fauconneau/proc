@@ -1,5 +1,3 @@
-#![feature(iterator_try_collect, clone_from_ref, deref_patterns)]
-
 mod text;
 mod ast;
 mod parser;
@@ -596,5 +594,22 @@ mod tests {
 		let _ = fs::remove_file(&mod1);
 		let _ = fs::remove_file(&mod2);
 		let _ = fs::remove_dir(&dir);
+	}
+
+	#[test]
+	fn test_hash_line_comments_and_shebang() {
+		let src = "\
+#!/usr/bin/env ulam common.ulam test.ulam
+# Leading hash comment
+fn main(seed: int) -> int = # inline hash comment
+	seed + 1 # trailing hash comment";
+
+		eval_script_with_cli(src, &["ulam", "test.ulam", "--seed", "41"], |val| {
+			match val {
+				Value::Integer(42) => {},
+				other => panic!("Expected Integer(42), got {:?}", other),
+			}
+		})
+		.unwrap();
 	}
 }

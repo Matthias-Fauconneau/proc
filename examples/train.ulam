@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam train.ulam
 // Procedural Classic Steam Locomotive & Tender on Ballasted Track
 // Demonstrates hard-surface mechanical assemblies, spoked wheels with
 // coupling rods, boiler domes, and procedural terrain/coal details.

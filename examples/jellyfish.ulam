@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam jellyfish.ulam
 // Procedural Bioluminescent Sea Nettle Jellyfish
 // Demonstrates scalloped pulsing bell with radial canals, ruffled ribbon oral
 // arms, and trailing helical spline-swept tentacles with glowing gradients.

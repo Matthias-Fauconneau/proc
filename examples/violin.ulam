@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam violin.ulam
 // Procedural Concert Violin & Pernambuco Bow
 // Demonstrates figure-8 arched soundbox with wood flame & purfling,
 // f-holes, spiral-carved scroll, ebony fittings, and taut metallic strings.

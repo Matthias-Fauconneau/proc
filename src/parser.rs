@@ -37,6 +37,7 @@ impl<'a> EmitParseError for Rich<'a, char, SimpleSpan<usize>> {
 pub fn parser<'t>() -> impl Parser<'t, &'t str, Program<'t>, Err<Rich<'t, char>>> {
 	let comment = just("--")
 		.or(just("//"))
+		.or(just("#"))
 		.then(any().and_is(text::newline().not()).repeated())
 		.ignored();
 

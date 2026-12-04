@@ -1,3 +1,4 @@
+#!/usr/bin/env ulam common.ulam beetle.ulam
 // Procedural Iridescent Stag Beetle on a Mossy Bark Twig
 // Demonstrates iridescent metallic carapace, sculpted elytra suture,
 // serrated antler mandibles, 6 jointed legs gripping a Worley-bark twig.

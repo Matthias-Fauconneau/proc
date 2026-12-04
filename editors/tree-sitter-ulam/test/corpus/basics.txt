@@ -4,6 +4,8 @@ Types, constants, and functions
 
 // Line comment
 -- Also a line comment
+#!/usr/bin/env ulam common.ulam basics.ulam
+# Hash line comment
 type Vec3 = (x: float, y: float, z: float);
 
 let pi: float = 3.14159;
@@ -17,6 +19,8 @@ fn clamp(x: float, lo: float, hi: float) -> float {
 --------------------------------------------------------------------------------
 
 (source_file
+  (comment)
+  (comment)
   (comment)
   (comment)
   (type_alias

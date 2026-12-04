@@ -1039,8 +1039,9 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (eof) ADVANCE(9);
       ADVANCE_MAP(
         '!', 40,
+        '#', 10,
         '%', 38,
-        '&', 2,
+        '&', 3,
         '(', 16,
         ')', 18,
         '*', 36,
@@ -1070,6 +1071,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
     case 1:
       ADVANCE_MAP(
         '!', 39,
+        '#', 10,
         '(', 16,
         ')', 18,
         ',', 17,
@@ -1089,17 +1091,18 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
           ('a' <= lookahead && lookahead <= 'z')) ADVANCE(44);
       END_STATE();
     case 2:
-      if (lookahead == '&') ADVANCE(26);
-      END_STATE();
-    case 3:
-      if (lookahead == '-') ADVANCE(10);
-      if (lookahead == '>') ADVANCE(15);
-      END_STATE();
-    case 4:
-      if (lookahead == '-') ADVANCE(3);
+      if (lookahead == '#') ADVANCE(10);
+      if (lookahead == '-') ADVANCE(4);
       if (lookahead == '/') ADVANCE(5);
       if (('\t' <= lookahead && lookahead <= '\r') ||
-          lookahead == ' ') SKIP(4);
+          lookahead == ' ') SKIP(2);
+      END_STATE();
+    case 3:
+      if (lookahead == '&') ADVANCE(26);
+      END_STATE();
+    case 4:
+      if (lookahead == '-') ADVANCE(10);
+      if (lookahead == '>') ADVANCE(15);
       END_STATE();
     case 5:
       if (lookahead == '/') ADVANCE(10);
@@ -1115,8 +1118,9 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (eof) ADVANCE(9);
       ADVANCE_MAP(
         '!', 6,
+        '#', 10,
         '%', 38,
-        '&', 2,
+        '&', 3,
         '(', 16,
         ')', 18,
         '*', 36,
@@ -1654,30 +1658,30 @@ static const TSLexMode ts_lex_modes[STATE_COUNT] = {
   [220] = {.lex_state = 0},
   [221] = {.lex_state = 0},
   [222] = {.lex_state = 0},
-  [223] = {.lex_state = 4},
+  [223] = {.lex_state = 2},
   [224] = {.lex_state = 0},
   [225] = {.lex_state = 0},
-  [226] = {.lex_state = 4},
+  [226] = {.lex_state = 2},
   [227] = {.lex_state = 0},
-  [228] = {.lex_state = 4},
-  [229] = {.lex_state = 4},
+  [228] = {.lex_state = 2},
+  [229] = {.lex_state = 2},
   [230] = {.lex_state = 0},
-  [231] = {.lex_state = 4},
+  [231] = {.lex_state = 2},
   [232] = {.lex_state = 0},
   [233] = {.lex_state = 0},
   [234] = {.lex_state = 0},
   [235] = {.lex_state = 0},
-  [236] = {.lex_state = 4},
-  [237] = {.lex_state = 4},
+  [236] = {.lex_state = 2},
+  [237] = {.lex_state = 2},
   [238] = {.lex_state = 0},
-  [239] = {.lex_state = 4},
-  [240] = {.lex_state = 4},
-  [241] = {.lex_state = 4},
+  [239] = {.lex_state = 2},
+  [240] = {.lex_state = 2},
+  [241] = {.lex_state = 2},
   [242] = {.lex_state = 0},
   [243] = {.lex_state = 0},
   [244] = {.lex_state = 0},
   [245] = {.lex_state = 0},
-  [246] = {.lex_state = 4},
+  [246] = {.lex_state = 2},
 };
 
 static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {

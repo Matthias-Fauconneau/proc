@@ -37,9 +37,17 @@ impl<'t> Environment<'t> {
 				}
 				Err(format!("Undefined identifier: '{key}'"))
 			}*/
-			Expr::List(elements) => Ok(Value::List(elements.iter().map(|e| self.eval_expr(e)).try_collect()?)),
+			Expr::List(elements) => Ok(Value::List(
+				elements
+					.iter()
+					.map(|e| self.eval_expr(e))
+					.collect::<Result<Vec<_>>>()?,
+			)),
 			Expr::Record(fields) => Ok(Value::Record(
-				fields.into_iter().map(|(k, v)| Ok((*k, self.eval_expr(v)?))).try_collect()?,
+				fields
+					.into_iter()
+					.map(|(k, v)| Ok((*k, self.eval_expr(v)?)))
+					.collect::<Result<Vec<_>>>()?,
 			)),
 			Expr::Block(block) => self.eval_block(block),
 			Expr::Closure {
@@ -51,7 +59,7 @@ impl<'t> Environment<'t> {
 				name: None,
 				parameters: parameters.clone(),
 				return_type: return_type.clone()/*.unwrap()*/,
-				body: Rc::clone_from_ref(body),
+				body: Rc::new((**body).clone()),
 				captured_env: self.clone(),
 			}),
 

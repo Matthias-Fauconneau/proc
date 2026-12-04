@@ -1,0 +1,111 @@
+name: Build Gallery GLBs and Deploy to GitHub Pages
+
+on:
+  push:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build ulam compiler
+        run: cargo build --release
+
+      - name: Compile README gallery examples to GLB
+        run: |
+          mkdir -p _site
+          python3 - <<'PY'
+          import html
+          import os
+          import re
+          import subprocess
+
+          with open("README.md", "r", encoding="utf-8") as f:
+              readme = f.read()
+
+          gallery_match = re.search(r"<table>.*?</table>", readme, re.DOTALL)
+          if not gallery_match:
+              raise RuntimeError("Could not find gallery <table> in README.md")
+
+          scripts = re.findall(r'href="(examples/[^"]+\.ulam)"', gallery_match.group(0))
+          if not scripts:
+              raise RuntimeError("No .ulam scripts found in README.md gallery")
+
+          ulam_bin = os.path.abspath("target/release/ulam")
+          rows = []
+
+          for script_path in scripts:
+              script_dir = os.path.dirname(script_path)
+              stem = os.path.splitext(os.path.basename(script_path))[0]
+              out_glb = os.path.abspath(os.path.join("_site", f"{stem}.glb"))
+
+              with open(script_path, "r", encoding="utf-8") as f:
+                  first_line = f.readline().strip()
+
+              prefix = "#!/usr/bin/env ulam "
+              if not first_line.startswith(prefix):
+                  raise RuntimeError(f"{script_path}: missing shebang header")
+
+              modules = [
+                  os.path.join(script_dir, mod)
+                  for mod in first_line[len(prefix):].split()
+              ]
+              cmd = [ulam_bin, *modules, "-o", out_glb]
+              print("Running:", " ".join(cmd), flush=True)
+              subprocess.run(cmd, check=True)
+
+              size_kb = os.path.getsize(out_glb) / 1024.0
+              rows.append((stem, f"{stem}.glb", size_kb))
+
+          with open("_site/index.html", "w", encoding="utf-8") as f:
+              f.write("<!doctype html>\n<html lang=\"en\">\n<head>\n")
+              f.write("  <meta charset=\"utf-8\" />\n")
+              f.write("  <title>ulam Gallery GLBs</title>\n")
+              f.write("  <style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid #ddd}</style>\n")
+              f.write("</head>\n<body>\n")
+              f.write("  <h1>ulam README Gallery GLBs</h1>\n")
+              f.write("  <table>\n    <thead><tr><th>Example</th><th>GLB</th><th>Size</th></tr></thead>\n    <tbody>\n")
+              for stem, filename, size_kb in rows:
+                  s = html.escape(stem)
+                  fn = html.escape(filename)
+                  f.write(f"      <tr><td>{s}</td><td><a href=\"{fn}\">{fn}</a></td><td>{size_kb:.1f} KB</td></tr>\n")
+              f.write("    </tbody>\n  </table>\n</body>\n</html>\n")
+          PY
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
