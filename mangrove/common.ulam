@@ -669,7 +669,7 @@ fn build_tile(seed: int, mask: int) -> Surface {
     water = if mask == 0 { combine([]) } else { hex_water(mask: mask, apothem: apothem) };
     leaf = mangrove_leaf(length: 0.36, half_width: 0.12);
 
-    // Place mangrove trees strictly inside dry mudbanks (hn < 0.82, py > 0.07)
+    // Place mangrove trees on dry mudbanks (py > 0.07)
     golden = 2.39996323;
     grove = range(0, 22) |>> fn(i: int) -> Surface {
         frac = (i + 0.5) / 22.0;
@@ -680,7 +680,7 @@ fn build_tile(seed: int, mask: int) -> Surface {
         hn = hex_norm(px, pz, apothem);
         py = mudbank_height(px, pz, mask, apothem);
 
-        if hn > 0.82 || py < 0.07 {
+        if py < 0.07 {
             combine([])
         } else {
             rim_taper = if hn > 0.72 { 0.70 } else { 1.0 };
