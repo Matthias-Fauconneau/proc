@@ -157,6 +157,22 @@ cargo run --release -- scene.ulam --seed 123 --scale=1.5 --hollow
 
 If `main` declares `seed: int` without a default value and `--seed` is omitted, the CLI passes `seed: 47`.
 
+## Syntax Highlighting & Symbol Lookup
+
+* **CLI Highlighting (`syntect`):** Print 24-bit ANSI-highlighted `.ulam` source using the embedded [`Ulam.sublime-syntax`](editors/sublime-ulam/Ulam.sublime-syntax) grammar (also usable with Sublime Text and `bat`):
+
+```fish
+cargo run --release -- --highlight examples/common.ulam
+```
+
+* **Tree-sitter Grammar:** [`editors/tree-sitter-ulam`](editors/tree-sitter-ulam/README.md) provides `grammar.js`, `queries/highlights.scm`, `queries/locals.scm`, and `queries/indents.scm`.
+* **Symbol Lookup (`ulam-sym.fish`):** Query one or more `fn`, `type`, or `let` definitions via Tree-sitter and print their highlighted bodies (defaults to `*.ulam **/*.ulam` when no files are given):
+
+```fish
+./editors/tree-sitter-ulam/ulam-sym.fish clamp Vec3 pi
+./editors/tree-sitter-ulam/ulam-sym.fish clamp -- examples/*.ulam
+```
+
 ## AI-Assisted Authoring
 
 `ulam` is designed from the ground up to integrate cleanly into automated generation and Vision-Language Model (VLM) critique loops.
