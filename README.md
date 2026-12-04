@@ -1,6 +1,14 @@
-![anemone](https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png)
-![lotus](https://github.com/user-attachments/assets/59ef1364-e268-49d3-9b5b-7b48e380d99c)
-![fern](https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/fern.png)
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/lotus.png" alt="lotus" /></td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/fern.png" alt="fern" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/european_beech.png" alt="european_beech" /></td>
+  </tr>
+</table>
+
 ![triptych](https://github.com/user-attachments/assets/288fe4eb-260b-47fc-a6b7-1eff8c9a7ef4)
 
 # μλ 
