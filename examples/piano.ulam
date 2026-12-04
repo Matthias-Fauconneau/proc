@@ -1,0 +1,319 @@
+// Procedural Concert Grand Piano
+// Demonstrates S-curved bentside rim, propped-open lid, spruce soundboard,
+// cast-brass harp with taut metallic strings, and ivory/ebony keyboard.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Grand Piano S-Curved Bentside X-Coordinate for t in [0 (tail), 1 (front)] ---
+fn piano_right_x(t: float) -> float {
+    // Rounded tail (t=0..0.18), S-curve bentside (0.18..0.78), straight cheek (0.78..1.0)
+    tail = sqrt(max_f(0.0, sin(clamp(t / 0.22, 0.0, 1.0) * pi * 0.5)));
+    s_curve = lerp(-0.15, 1.25, smoothstep(0.18, 0.78, t));
+    -1.25 + (1.25 + s_curve) * tail
+}
+
+// Bisection on piano_right_x(t) so strings terminate at an exact margin inside the rim
+fn find_bentside_t(target_x: float, lo: float, hi: float, depth: int) -> float {
+    if depth <= 0 {
+        (lo + hi) * 0.5
+    } else {
+        mid = (lo + hi) * 0.5;
+        if piano_right_x(mid) < target_x {
+            find_bentside_t(target_x, mid, hi, depth - 1)
+        } else {
+            find_bentside_t(target_x, lo, mid, depth - 1)
+        }
+    }
+}
+
+// --- Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: v3(x, y, z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+// --- Lacquered Grand Piano Case, Legs & Pedal Lyre ---
+fn piano_case() -> Surface {
+    lacquer = rgb(0.04, 0.04, 0.05);
+    brass   = rgb(0.86, 0.68, 0.24);
+
+    // Curved bentside rim + straight left spine + bottom plate
+    rim_right = gridmesh(res_u: 56, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        x = piano_right_x(u);
+        y = lerp(1.38, 1.88, v);
+        (position: v3(x, y, z), color: lacquer)
+    });
+    rim_left = box_mesh(-1.32, -1.24, 1.38, 1.88, -2.35, 1.45, lacquer);
+    rim_front = box_mesh(-1.32, 1.32, 1.28, 1.54, 1.42, 2.08, lacquer);
+    cheek_l = box_mesh(-1.34, -1.21, 1.48, 1.72, 1.42, 2.08, lacquer);
+    cheek_r = box_mesh( 1.21,  1.34, 1.48, 1.72, 1.42, 2.08, lacquer);
+    fallboard = box_mesh(-1.22, 1.22, 1.56, 1.82, 1.38, 1.48, lacquer);
+
+    bottom_plate = gridmesh(res_u: 48, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        x = lerp(-1.28, piano_right_x(u), v);
+        (position: v3(x, 1.38, z), color: lacquer)
+    });
+
+    // 3 Tapered Legs + Brass Casters
+    legs = combine([
+        cyl_y(-1.05, 0.08, 1.38,  1.45, 0.055, 0.11, 12, lacquer),
+        cyl_y( 1.05, 0.08, 1.38,  1.45, 0.055, 0.11, 12, lacquer),
+        cyl_y(-0.45, 0.08, 1.38, -1.75, 0.055, 0.11, 12, lacquer),
+    ]);
+    casters = combine([
+        cyl_y(-1.05, 0.0, 0.08,  1.45, 0.06, 0.06, 12, brass),
+        cyl_y( 1.05, 0.0, 0.08,  1.45, 0.06, 0.06, 12, brass),
+        cyl_y(-0.45, 0.0, 0.08, -1.75, 0.06, 0.06, 12, brass),
+    ]) |> material(roughness: 0.22, metallic: 0.90);
+
+    // Pedal Lyre & 3 Brass Pedals
+    lyre = combine([
+        box_mesh(-0.18, -0.11, 0.12, 1.32, 1.10, 1.18, lacquer),
+        box_mesh( 0.11,  0.18, 0.12, 1.32, 1.10, 1.18, lacquer),
+        box_mesh(-0.24,  0.24, 0.08, 0.16, 1.06, 1.22, lacquer),
+    ]);
+    pedals = combine([
+        box_mesh(-0.14, -0.09, 0.08, 0.11, 1.22, 1.40, brass),
+        box_mesh(-0.025, 0.025, 0.08, 0.11, 1.22, 1.40, brass),
+        box_mesh( 0.09,  0.14, 0.08, 0.11, 1.22, 1.40, brass),
+    ]) |> material(roughness: 0.22, metallic: 0.92);
+
+    combine([
+        combine([rim_right, rim_left, rim_front, cheek_l, cheek_r, fallboard, bottom_plate, legs, lyre])
+            |> material(roughness: 0.08, metallic: 0.10),
+        casters,
+        pedals,
+    ])
+}
+
+// --- Soundboard, Brass Harp, Red Felt & Taut Strings ---
+fn interior_and_strings() -> Surface {
+    spruce = rgb(0.84, 0.64, 0.34);
+    brass  = rgb(0.88, 0.70, 0.24);
+    felt   = rgb(0.72, 0.10, 0.10);
+    steel  = rgb(0.84, 0.86, 0.90);
+
+    soundboard = gridmesh(res_u: 44, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.28, 1.38, u);
+        x = lerp(-1.24, piano_right_x(u) - 0.04, v);
+        grain = 0.025 * sin(x * 36.0);
+        (position: v3(x, 1.56, z), color: rgb(spruce.r + grain, spruce.g + grain * 0.7, spruce.b))
+    }) |> material(roughness: 0.35, metallic: 0.0);
+
+    // Brass harp bars & red felt damper rail
+    harp_bars = combine([
+        swept_tube(spline([v3(-1.12, 1.62, 1.28), v3(-1.05, 1.62, -2.10)]), 0.045, 12, brass),
+        swept_tube(spline([v3(-0.35, 1.62, 1.28), v3(-0.55, 1.62, -1.95)]), 0.040, 12, brass),
+        swept_tube(spline([v3( 0.45, 1.62, 1.28), v3( 0.05, 1.62, -1.35)]), 0.040, 12, brass),
+    ]) |> material(roughness: 0.24, metallic: 0.90);
+
+    damper_rail = box_mesh(-1.12, 1.12, 1.63, 1.68, 0.95, 1.10, felt)
+        |> material(roughness: 0.88, metallic: 0.0);
+
+    // 36 Parallel straight metallic strings aligned along Z, stopping 0.10 inside piano_right_x
+    strings = combine(range(0, 36) |>> fn(i: int) -> Surface {
+        t = i / 35.0;
+        x0 = lerp(-1.14, 1.12, t);
+        u_hit = find_bentside_t(x0 + 0.10, 0.02, 0.92, 12);
+        z1 = lerp(-2.35, 1.45, u_hit);
+        sr = 0.008;
+        gridmesh(res_u: 2, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+            theta = v * 2.0 * pi;
+            cz = lerp(1.32, z1, u);
+            (position: v3(x0 + cos(theta) * sr, 1.64 + sin(theta) * sr, cz), color: steel)
+        })
+    }) |> material(roughness: 0.14, metallic: 0.95);
+
+    combine([soundboard, harp_bars, damper_rail, strings])
+}
+
+// --- Propped-Open Lacquered Lid with Thickness ---
+fn piano_lid() -> Surface {
+    lacquer = rgb(0.04, 0.04, 0.05);
+    brass   = rgb(0.86, 0.68, 0.24);
+    tilt = 0.60; // ~34 degrees open around left spine (x = -1.28, y = 1.88)
+    ct = cos(tilt);
+    st = sin(tilt);
+    lid_t = 0.048;
+    // Lid normal pointing upward-left
+    nx = -st;
+    ny = ct;
+
+    lid_bot = gridmesh(res_u: 48, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        lx = lerp(0.0, piano_right_x(u) + 1.28, v);
+        wx = -1.28 + lx * ct;
+        wy =  1.88 + lx * st;
+        (position: v3(wx, wy, z), color: lacquer)
+    });
+
+    lid_top = gridmesh(res_u: 48, res_v: 4, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        lx = lerp(0.0, piano_right_x(u) + 1.28, v);
+        wx = -1.28 + lx * ct + nx * lid_t;
+        wy =  1.88 + lx * st + ny * lid_t;
+        (position: v3(wx, wy, z), color: lacquer)
+    });
+
+    // Curved bentside edge wall (v = 1)
+    edge_right = gridmesh(res_u: 48, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        lx = piano_right_x(u) + 1.28;
+        wx = -1.28 + lx * ct + nx * lid_t * v;
+        wy =  1.88 + lx * st + ny * lid_t * v;
+        (position: v3(wx, wy, z), color: lacquer)
+    });
+
+    // Left spine edge wall (v = 0)
+    edge_left = gridmesh(res_u: 4, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.35, 1.45, u);
+        wx = -1.28 + nx * lid_t * v;
+        wy =  1.88 + ny * lid_t * v;
+        (position: v3(wx, wy, z), color: lacquer)
+    });
+
+    // Front edge wall (u = 1)
+    edge_front = gridmesh(res_u: 4, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        lx = lerp(0.0, piano_right_x(1.0) + 1.28, u);
+        wx = -1.28 + lx * ct + nx * lid_t * v;
+        wy =  1.88 + lx * st + ny * lid_t * v;
+        (position: v3(wx, wy, 1.45), color: lacquer)
+    });
+
+    lid_mesh = combine([lid_bot, lid_top, edge_right, edge_left, edge_front])
+        |> material(roughness: 0.08, metallic: 0.10);
+
+    // Brass prop stick supporting the open lid
+    prop_lx = (0.95 + 1.28) * 0.90;
+    prop = swept_tube(spline([
+        v3(0.95, 1.56, 0.65),
+        v3(-1.28 + prop_lx * ct, 1.88 + prop_lx * st, 0.65),
+    ]), 0.028, 8, brass) |> material(roughness: 0.24, metallic: 0.90);
+
+    combine([lid_mesh, prop])
+}
+
+// --- 88-Key Ivory & Ebony Keyboard (52 White + 36 Black, A0..C8) ---
+fn keyboard() -> Surface {
+    ivory = rgb(0.96, 0.95, 0.91);
+    ebony = rgb(0.05, 0.05, 0.06);
+
+    white_keys = combine(range(0, 52) |>> fn(i: int) -> Surface {
+        x0 = lerp(-1.20, 1.20, i / 52.0) + 0.0025;
+        x1 = lerp(-1.20, 1.20, (i + 1) / 52.0) - 0.0025;
+        box_mesh(x0, x1, 1.50, 1.57, 1.46, 2.05, ivory)
+    }) |> material(roughness: 0.22, metallic: 0.0);
+
+    black_keys = combine(range(0, 51) |>> fn(i: int) -> Surface {
+        // A0 (i=0) has A#0; B0 (i=1) has none; C1..B7 (i=2..50) skip E (mod 2) and B (mod 6)
+        has_sharp = if i == 0 {
+            true
+        } else if i == 1 {
+            false
+        } else {
+            m = (i - 2) % 7;
+            m != 2 && m != 6
+        };
+        if has_sharp {
+            cx = lerp(-1.20, 1.20, (i + 1) / 52.0);
+            box_mesh(cx - 0.013, cx + 0.013, 1.56, 1.62, 1.46, 1.82, ebony)
+        } else {
+            box_mesh(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ebony)
+        }
+    }) |> material(roughness: 0.20, metallic: 0.0);
+
+    combine([white_keys, black_keys])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        piano_case(),
+        interior_and_strings(),
+        piano_lid(),
+        keyboard(),
+    ])
+}

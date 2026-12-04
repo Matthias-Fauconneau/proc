@@ -1,0 +1,236 @@
+// Procedural Dutch Windmill on a Terraced Grassy Hill
+// Demonstrates tapered brick-and-thatch tower, wooden gallery balcony,
+// boat-shaped cap, and 4 timber-and-canvas lattice sails.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: v3(x, y, z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+// --- Terraced Grassy Hill with Cobblestone Path ---
+fn grassy_hill(seed: int) -> Surface {
+    gridmesh(res_u: 64, res_v: 32, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        lobe = 1.0 + 0.08 * sin(theta * 3.0 + 0.5) + 0.05 * cos(theta * 5.0 - 0.7);
+        r = v * 4.65 * lobe;
+        px = cos(theta) * r;
+        pz = sin(theta) * r;
+
+        cell = worley(seed + 53, px * 1.4, 0.0, pz * 1.4);
+        py = 1.15 * (1.0 - smoothstep(0.32, 0.98, v)) + 0.06 * sin(px * 1.5 + pz * 1.2) * v;
+
+        // Winding cobblestone path along +Z
+        path_x = 0.35 * sin(pz * 0.7);
+        on_path = smoothstep(0.68, 0.42, abs(px - path_x)) * smoothstep(0.0, 0.6, pz);
+        grass = rgb(0.24 + 0.06 * cell.hash, 0.48 + 0.08 * cell.hash, 0.18);
+        cobble = rgb(0.56 + 0.08 * cell.edge, 0.53 + 0.08 * cell.edge, 0.48 + 0.06 * cell.edge);
+
+        col = rgb(
+            lerp(grass.r, cobble.r, on_path),
+            lerp(grass.g, cobble.g, on_path),
+            lerp(grass.b, cobble.b, on_path),
+        );
+        (position: v3(px, py, pz), color: col)
+    }) |> material(roughness: 0.88, metallic: 0.0)
+}
+
+// --- Tapered Brick & Thatch Windmill Tower ---
+fn mill_tower() -> Surface {
+    brick_a = rgb(0.66, 0.28, 0.20);
+    brick_b = rgb(0.52, 0.22, 0.16);
+    thatch  = rgb(0.38, 0.31, 0.22);
+    wood    = rgb(0.32, 0.20, 0.11);
+    white   = rgb(0.92, 0.91, 0.88);
+    win_col = rgb(0.96, 0.82, 0.44);
+
+    // Lower brick stage (y = 1.05..3.50)
+    brick_base = gridmesh(res_u: 32, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(1.62, 1.38, v);
+        y = lerp(1.05, 3.50, v);
+        band = 0.5 + 0.5 * sin(v * 24.0 * pi) * cos(a * 16.0);
+        col = rgb(lerp(brick_b.r, brick_a.r, band), lerp(brick_b.g, brick_a.g, band), lerp(brick_b.b, brick_a.b, band));
+        (position: v3(cos(a) * r, y, sin(a) * r), color: col)
+    }) |> material(roughness: 0.85, metallic: 0.0);
+
+    // Wooden gallery deck & railing around y = 3.50
+    deck = cyl_y(0.0, 3.45, 3.58, 0.0, 1.95, 1.95, 16, wood) |> material(roughness: 0.72, metallic: 0.0);
+    posts = combine(range(0, 16) |>> fn(i: int) -> Surface {
+        ang = (i / 16.0) * 2.0 * pi;
+        cyl_y(cos(ang) * 1.88, 3.58, 4.02, sin(ang) * 1.88, 0.035, 0.035, 6, white)
+    }) |> material(roughness: 0.65, metallic: 0.0);
+    rail = gridmesh(res_u: 16, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        y = lerp(3.96, 4.04, v);
+        (position: v3(cos(a) * 1.88, y, sin(a) * 1.88), color: white)
+    }) |> material(roughness: 0.65, metallic: 0.0);
+
+    // Upper thatched smock (y = 3.50..6.05)
+    smock = gridmesh(res_u: 24, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(1.38, 0.96, v);
+        y = lerp(3.50, 6.05, v);
+        rib = 0.02 * sin(v * 32.0 * pi);
+        (position: v3(cos(a) * (r + rib), y, sin(a) * (r + rib)), color: rgb(thatch.r + rib, thatch.g + rib, thatch.b))
+    }) |> material(roughness: 0.90, metallic: 0.0);
+
+    // Boat-shaped rotating cap (y = 6.00..7.05)
+    cap = gridmesh(res_u: 32, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        phi = v * pi * 0.52;
+        r = 1.06 * cos(phi);
+        y = 6.00 + 1.08 * sin(phi);
+        (position: v3(cos(a) * r, y, sin(a) * r * 1.18), color: thatch)
+    }) |> material(roughness: 0.88, metallic: 0.0);
+
+    // Door & Windows
+    door = box_mesh(-0.26, 0.26, 1.12, 2.05, 1.48, 1.62, wood) |> material(roughness: 0.72, metallic: 0.0);
+    w1   = box_mesh(-0.20, 0.20, 2.45, 2.95, 1.38, 1.48, win_col);
+    w2   = box_mesh(-0.18, 0.18, 4.45, 4.90, 1.15, 1.25, win_col);
+
+    combine([brick_base, deck, posts, rail, smock, cap, door, w1, w2])
+}
+
+// --- 4 Timber-and-Canvas Lattice Sails ---
+fn windmill_sails() -> Surface {
+    wood   = rgb(0.36, 0.22, 0.12);
+    canvas = rgb(0.95, 0.93, 0.86);
+    iron   = rgb(0.20, 0.22, 0.25);
+
+    // Windshaft hub tilted 10 deg upward at (0, 6.28, 1.25)
+    hub_y = 6.28;
+    hub_z = 1.28;
+    tilt = 0.17;
+    ct = cos(tilt);
+    st = sin(tilt);
+
+    shaft = gridmesh(res_u: 16, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        lz = lerp(-0.55, 0.35, v);
+        lx = cos(a) * 0.18;
+        ly = sin(a) * 0.18;
+        wy = hub_y + ly * ct + lz * st;
+        wz = hub_z - ly * st + lz * ct;
+        (position: v3(lx, wy, wz), color: iron)
+    }) |> material(roughness: 0.45, metallic: 0.75);
+
+    sails = combine(range(0, 4) |>> fn(i: int) -> Surface {
+        ang = i * (pi * 0.5) + 0.55;
+        ca = cos(ang);
+        sa = sin(ang);
+
+        // Main wooden stock + canvas sail sheet + lattice bars
+        stock = gridmesh(res_u: 8, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+            theta = u * 2.0 * pi;
+            dist = lerp(0.0, 3.65, v);
+            lx = ca * dist - sa * cos(theta) * 0.06;
+            ly = sa * dist + ca * cos(theta) * 0.06;
+            lz = 0.22 + sin(theta) * 0.06;
+            wy = hub_y + ly * ct + lz * st;
+            wz = hub_z - ly * st + lz * ct;
+            (position: v3(lx, wy, wz), color: wood)
+        }) |> material(roughness: 0.72, metallic: 0.0);
+
+        canvas_sheet = gridmesh(res_u: 16, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+            dist = lerp(0.75, 3.55, u);
+            w = lerp(0.06, 0.78, v);
+            // Slight aerodynamic twist along sail
+            twist = 0.14 * u;
+            lx = ca * dist - sa * w;
+            ly = sa * dist + ca * w;
+            lz = 0.16 - w * twist;
+            wy = hub_y + ly * ct + lz * st;
+            wz = hub_z - ly * st + lz * ct;
+
+            // Lattice grid pattern over canvas
+            bar_u = smoothstep(0.90, 0.97, abs(cos(u * 8.0 * pi)));
+            bar_v = smoothstep(0.90, 0.97, abs(cos(v * 3.0 * pi)));
+            is_bar = clamp(bar_u + bar_v, 0.0, 1.0);
+            col = rgb(
+                lerp(canvas.r, wood.r, is_bar),
+                lerp(canvas.g, wood.g, is_bar),
+                lerp(canvas.b, wood.b, is_bar),
+            );
+            (position: v3(lx, wy, wz), color: col)
+        }) |> material(roughness: 0.80, metallic: 0.0);
+
+        combine([stock, canvas_sheet])
+    });
+
+    combine([shaft, sails])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        grassy_hill(seed),
+        mill_tower(),
+        windmill_sails(),
+    ])
+}

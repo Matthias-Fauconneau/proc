@@ -25,6 +25,9 @@
   </tr>
   <tr>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/dna.png" alt="dna" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/piano.png" alt="piano" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/nautilus.png" alt="nautilus" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/windmill.png" alt="windmill" /></td>
   </tr>
 </table>
 

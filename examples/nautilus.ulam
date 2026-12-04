@@ -1,0 +1,139 @@
+// Procedural Chambered Nautilus Shell Cutaway
+// Demonstrates logarithmic spiral growth, terracotta-and-cream exterior
+// banding, pearlescent nacre interior, and curved chamber septa.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Outer Shell Wall (Cutaway Half-Shell Revealing Chambers) ---
+fn shell_wall(turns: float, growth: float, scale_a: float, tube_aspect: float) -> Surface {
+    max_theta = turns * 2.0 * pi;
+    cream = rgb(0.95, 0.91, 0.82);
+    terra = rgb(0.72, 0.28, 0.14);
+    nacre = rgb(0.88, 0.90, 0.92);
+
+    // Outer surface: phi in [-pi, 0.05*pi] (back half + rim)
+    outer = gridmesh(res_u: 140, res_v: 28, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * max_theta;
+        // Cutaway leaves the -Z half and curls over the top rim
+        phi = lerp(-pi * 0.95, pi * 0.08, v);
+
+        sp_r = scale_a * exp(growth * theta);
+        cx = sp_r * cos(theta);
+        cy = sp_r * sin(theta);
+        tr = sp_r * tube_aspect;
+
+        // Slightly compressed lateral profile like a real nautilus
+        px = cx + tr * cos(phi) * cos(theta);
+        py = cy + tr * cos(phi) * sin(theta);
+        pz = tr * sin(phi) * 0.78;
+
+        // Classic wavy terracotta-brown flame stripes fading toward the aperture
+        wave = sin(theta * 9.5 + 1.2 * cos(phi * 2.0));
+        stripe = smoothstep(-0.15, 0.25, wave) * (1.0 - 0.55 * smoothstep(0.82, 1.0, u));
+        // Subtle growth ridges
+        ridge = 0.02 * sin(theta * 24.0);
+
+        col = rgb(
+            lerp(cream.r, terra.r, stripe) + ridge,
+            lerp(cream.g, terra.g, stripe) + ridge * 0.7,
+            lerp(cream.b, terra.b, stripe) + ridge * 0.5,
+        );
+        (position: v3(px, py, pz), color: col)
+    }) |> material(roughness: 0.16, metallic: 0.05);
+
+    // Inner pearlescent nacre lining
+    inner = gridmesh(res_u: 120, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * max_theta;
+        phi = lerp(-pi * 0.95, pi * 0.08, v);
+
+        sp_r = scale_a * exp(growth * theta);
+        cx = sp_r * cos(theta);
+        cy = sp_r * sin(theta);
+        tr = sp_r * tube_aspect * 0.92;
+
+        px = cx + tr * cos(phi) * cos(theta);
+        py = cy + tr * cos(phi) * sin(theta);
+        pz = tr * sin(phi) * 0.76;
+
+        // Subtle iridescent mother-of-pearl sheen
+        irid = 0.05 * sin(theta * 4.0 + phi * 3.0);
+        col = rgb(nacre.r + irid, nacre.g + irid * 0.5, nacre.b - irid * 0.5);
+        (position: v3(px, py, pz), color: col)
+    }) |> material(roughness: 0.10, metallic: 0.22);
+
+    combine([outer, inner])
+}
+
+// --- Concave Internal Chamber Septa ---
+fn chamber_septa(turns: float, growth: float, scale_a: float, tube_aspect: float) -> Surface {
+    max_theta = turns * 2.0 * pi;
+    nacre = rgb(0.90, 0.92, 0.94);
+
+    // Place 28 septa along the spiral, stopping before the living chamber (u < 0.82)
+    count = 28;
+    septa = range(4, count) |>> fn(i: int) -> Surface {
+        t_spiral = (i / (count * 1.0)) * 0.80;
+        theta = t_spiral * max_theta;
+        sp_r = scale_a * exp(growth * theta);
+        cx = sp_r * cos(theta);
+        cy = sp_r * sin(theta);
+        tr = sp_r * tube_aspect * 0.93;
+
+        tx = -sin(theta);
+        ty = cos(theta);
+        rx = cos(theta);
+        ry = sin(theta);
+
+        gridmesh(res_u: 14, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+            phi = lerp(-pi * 0.95, pi * 0.08, u);
+            r_frac = v;
+            // Concave bowl curving backward along -tangent
+            bowl = -0.28 * tr * (1.0 - r_frac * r_frac);
+
+            lx = tr * r_frac * cos(phi);
+            lz = tr * r_frac * sin(phi) * 0.76;
+
+            px = cx + rx * lx + tx * bowl;
+            py = cy + ry * lx + ty * bowl;
+            pz = lz;
+
+            tint = 0.04 * sin(r_frac * pi + i);
+            (position: v3(px, py, pz), color: rgb(nacre.r - tint, nacre.g, nacre.b + tint))
+        })
+    };
+
+    combine(septa) |> material(roughness: 0.10, metallic: 0.24)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    turns = 2.45;
+    growth = 0.175;
+    scale_a = 0.22;
+    tube_aspect = 0.44;
+
+    combine([
+        shell_wall(turns, growth, scale_a, tube_aspect),
+        chamber_septa(turns, growth, scale_a, tube_aspect),
+    ])
+}
