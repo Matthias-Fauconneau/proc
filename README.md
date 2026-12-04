@@ -1,15 +1,20 @@
 <table>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></td>
-    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/lotus.png" alt="lotus" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/european_beech.png" alt="european_beech" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/crab.png" alt="crab" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/protein.png" alt="protein" /></td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/fern.png" alt="fern" /></td>
-    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/european_beech.png" alt="european_beech" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/mangrove_hex_tile.png" alt="mangrove_hex_tile" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/forest.png" alt="forest" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/snake.png" alt="snake" /></td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/turtle.png" alt="turtle" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/train.png" alt="train" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></td>
   </tr>
 </table>
-
-![triptych](https://github.com/user-attachments/assets/288fe4eb-260b-47fc-a6b7-1eff8c9a7ef4)
 
 # μλ 
 

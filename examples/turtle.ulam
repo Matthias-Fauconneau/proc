@@ -171,30 +171,31 @@ fn head_and_neck(seed: int) -> Surface {
         (x: 0.0, y: 0.04, z: 1.38),
         (x: 0.0, y: 0.12, z: 1.78),
         (x: 0.0, y: 0.28, z: 2.18),
-        (x: 0.0, y: 0.34, z: 2.62),
-        (x: 0.0, y: 0.26, z: 2.90),
+        (x: 0.0, y: 0.35, z: 2.60),
+        (x: 0.0, y: 0.28, z: 2.98),
     ]);
 
-    gridmesh(res_u: 52, res_v: 28, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+    gridmesh(res_u: 56, res_v: 32, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
         f = upright_frame(curve, u);
         theta = v * 2.0 * pi;
         ct = cos(theta);
         st = sin(theta);
 
-        // Neck folds near base, muscular neck, rounded skull, hooked beak snout
-        neck_fold = 1.0 + 0.04 * sin(u * 65.0) * smoothstep(0.45, 0.10, u);
-        neck_r = (0.25 - 0.02 * sin(u * pi * 2.0)) * neck_fold;
-        skull_flare = 0.14 * bump(u, 0.72, 0.14);
-        snout_u = clamp((u - 0.74) / 0.26, 0.0, 1.0);
+        // Neck folds near base, muscular neck, sculpted skull, tapered beak snout
+        neck_fold = 1.0 + 0.035 * sin(u * 65.0) * smoothstep(0.42, 0.10, u);
+        neck_r = (0.24 - 0.02 * sin(u * pi * 2.0)) * neck_fold;
+        skull_flare = 0.105 * bump(u, 0.68, 0.14);
+        snout_u = clamp((u - 0.70) / 0.30, 0.0, 1.0);
         snout_taper = sqrt(max_f(0.0, 1.0 - snout_u * snout_u));
 
-        // Subtle orbital brow ridge above eyes (u ~ 0.72, st > 0.25)
-        brow = 0.035 * bump(u, 0.72, 0.08) * smoothstep(0.15, 0.55, st) * smoothstep(0.90, 0.50, abs(ct));
+        // Subtle orbital brow ridge above eyes and recessed eye socket
+        brow = 0.038 * bump(u, 0.71, 0.08) * smoothstep(0.28, 0.65, st) * smoothstep(0.92, 0.45, abs(ct));
+        socket = -0.045 * bump(u, 0.72, 0.065) * smoothstep(0.55, 0.92, abs(ct)) * bump(st, 0.18, 0.35);
 
-        rx = (neck_r + skull_flare) * (1.0 - 0.32 * snout_u) * snout_taper;
-        ry = (neck_r * 0.92 + skull_flare * 0.85 + brow) * (1.0 - 0.28 * snout_u) * snout_taper;
+        rx = (neck_r + skull_flare + socket) * (1.0 - 0.42 * snout_u) * snout_taper;
+        ry = (neck_r * 0.90 + skull_flare * 0.80 + brow) * (1.0 - 0.34 * snout_u) * snout_taper;
 
-        beak_dip = -0.055 * smoothstep(0.84, 1.0, u);
+        beak_dip = -0.045 * smoothstep(0.84, 1.0, u);
         pos = add3(
             f.position,
             add3(
@@ -229,8 +230,8 @@ fn head_and_neck(seed: int) -> Surface {
     })
 }
 
-fn eye_sphere(radius: float) -> Surface {
-    gridmesh(res_u: 14, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+fn eye_sphere(radius: float, side: float) -> Surface {
+    gridmesh(res_u: 16, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
         phi = u * pi;
         theta = v * 2.0 * pi;
         sin_p = sin(phi);
@@ -238,13 +239,17 @@ fn eye_sphere(radius: float) -> Surface {
         y = radius * cos(phi);
         z = radius * sin_p * sin(theta);
 
-        rim = smoothstep(0.45, 0.85, abs(cos(phi)));
+        // Gaze direction points outward-forward: (side * 0.85, 0.12, 0.51)
+        gaze = (x * side * 0.85 + y * 0.12 + z * 0.51) / radius;
+        // Dark glossy pupil at front of eye, warm amber-brown iris ring around it
+        pupil = smoothstep(0.68, 0.82, gaze);
+        iris_ring = smoothstep(0.25, 0.55, gaze) * (1.0 - pupil);
         (
             position: (x: x, y: y, z: z),
             color: (
-                r: lerp(0.04, 0.24, rim),
-                g: lerp(0.04, 0.18, rim),
-                b: lerp(0.05, 0.10, rim),
+                r: lerp(0.03, 0.26, iris_ring) * (1.0 - pupil) + 0.015 * pupil,
+                g: lerp(0.025, 0.15, iris_ring) * (1.0 - pupil) + 0.015 * pupil,
+                b: lerp(0.02, 0.06, iris_ring) * (1.0 - pupil) + 0.02 * pupil,
             ),
         )
     })
@@ -354,10 +359,9 @@ fn main(seed: int) -> Surface {
     neck_head = head_and_neck(seed) |> material(roughness: 0.50, metallic: 0.0);
     tail = tail_mesh() |> material(roughness: 0.50, metallic: 0.0);
 
-    // Eyes placed symmetrically on the head
-    eye = eye_sphere(radius: 0.072) |> material(roughness: 0.08, metallic: 0.0);
-    eye_l = place(model: eye, on: place_frame(-0.33, 0.40, 2.54));
-    eye_r = place(model: eye, on: place_frame(0.33, 0.40, 2.54));
+    // Eyes placed symmetrically in the orbital sockets
+    eye_l = place(model: eye_sphere(radius: 0.064, side: -1.0) |> material(roughness: 0.05, metallic: 0.0), on: place_frame(-0.24, 0.40, 2.57));
+    eye_r = place(model: eye_sphere(radius: 0.064, side: 1.0) |> material(roughness: 0.05, metallic: 0.0), on: place_frame(0.24, 0.40, 2.57));
 
     // Front sweeping downward swimming flippers
     front_l = place(

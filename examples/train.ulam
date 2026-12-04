@@ -1,0 +1,392 @@
+// Procedural Classic Steam Locomotive & Tender on Ballasted Track
+// Demonstrates hard-surface mechanical assemblies, spoked wheels with
+// coupling rods, boiler domes, and procedural terrain/coal details.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Hard-Surface Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: (x: x, y: y, z: z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+
+    combine([
+        quad_face(c001, c101, c111, c011, col), // +Z
+        quad_face(c100, c000, c010, c110, col), // -Z
+        quad_face(c101, c100, c110, c111, col), // +X
+        quad_face(c000, c001, c011, c010, col), // -X
+        quad_face(c011, c111, c110, c010, col), // +Y
+        quad_face(c000, c100, c101, c001, col), // -Y
+    ])
+}
+
+fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        x = lerp(x0, x1, v);
+        (position: v3(x, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(x0, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(x1, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn cyl_z(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        z = lerp(z0, z1, v);
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z0), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z1), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn ring_z(cx: float, cy: float, z0: float, z1: float, r_in: float, r_out: float, res_u: int, col: Color) -> Surface {
+    outer = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        z = lerp(z0, z1, v);
+        (position: v3(cx + cos(a) * r_out, cy + sin(a) * r_out, z), color: col)
+    });
+    inner = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        z = lerp(z0, z1, v);
+        (position: v3(cx + cos(a) * r_in, cy + sin(a) * r_in, z), color: col)
+    });
+    face0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r_in, r_out, v);
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z0), color: col)
+    });
+    face1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r_in, r_out, v);
+        (position: v3(cx + cos(a) * r, cy + sin(a) * r, z1), color: col)
+    });
+    combine([outer, inner, face0, face1])
+}
+
+// --- Flanged Spoked Railway Wheel ---
+fn wheel(
+    cx: float,
+    cy: float,
+    cz: float,
+    r: float,
+    width: float,
+    spoke_count: int,
+    rim_col: Color,
+    spoke_col: Color,
+    side_sign: float
+) -> Surface {
+    z0 = cz - width * 0.5;
+    z1 = cz + width * 0.5;
+    // Inner flange sits on the inside of the rail (toward z = 0)
+    fz0 = if side_sign > 0.0 { z0 - 0.06 } else { z1 };
+    fz1 = if side_sign > 0.0 { z0 + 0.04 } else { z1 + 0.06 };
+
+    tire = ring_z(cx, cy, z0, z1, r * 0.80, r, 32, rim_col);
+    flange = ring_z(cx, cy, fz0, fz1, r * 0.86, r + 0.09, 32, rim_col);
+    hub = cyl_z(cx, cy, z0 - 0.03, z1 + 0.03, r * 0.24, r * 0.24, 20, spoke_col);
+
+    spokes = range(0, spoke_count) |>> fn(i: int) -> Surface {
+        ang = (i / (spoke_count * 1.0)) * 2.0 * pi;
+        gridmesh(res_u: 8, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+            theta = u * 2.0 * pi;
+            sr = r * 0.048;
+            dist = lerp(r * 0.18, r * 0.83, v);
+            sx = cx + cos(ang) * dist + (-sin(ang)) * cos(theta) * sr;
+            sy = cy + sin(ang) * dist + cos(ang) * cos(theta) * sr;
+            sz = cz + sin(theta) * sr * 1.2;
+            (position: v3(sx, sy, sz), color: spoke_col)
+        })
+    };
+
+    combine([tire, flange, hub, combine(spokes)])
+}
+
+fn wheel_pair(x: float, r: float, width: float, spoke_count: int, gauge: float, rim_col: Color, spoke_col: Color) -> Surface {
+    axle = cyl_z(x, r, -gauge, gauge, 0.11, 0.11, 16, rgb(0.22, 0.23, 0.25));
+    w_pos = wheel(x, r, gauge, r, width, spoke_count, rim_col, spoke_col, 1.0);
+    w_neg = wheel(x, r, -gauge, r, width, spoke_count, rim_col, spoke_col, -1.0);
+    combine([axle, w_pos, w_neg])
+}
+
+// --- Ballasted Railway Track ---
+fn rail_track(x_min: float, x_max: float, gauge: float) -> Surface {
+    // Tapered gravel ballast bed
+    ballast = gridmesh(res_u: 32, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(x_min, x_max, u);
+        // Cross-section from z = -2.35 to +2.35
+        t = v * 2.0 - 1.0;
+        az = abs(t);
+        z = t * 2.35;
+        base_y = if az < 0.65 { -0.26 } else { lerp(-0.26, -0.62, (az - 0.65) / 0.35) };
+        jitter = 0.025 * sin(x * 7.3 + z * 5.1) * cos(x * 3.7 - z * 6.9);
+        shade = 0.44 + 0.06 * sin(x * 11.0 + z * 9.0);
+        (position: v3(x, base_y + jitter, z), color: rgb(shade, shade * 0.96, shade * 0.90))
+    });
+
+    // Wooden sleepers
+    sleeper_count = 32;
+    sleepers = range(0, sleeper_count) |>> fn(i: int) -> Surface {
+        sx = lerp(x_min + 0.35, x_max - 0.35, i / ((sleeper_count - 1) * 1.0));
+        wood = rgb(0.28 + 0.03 * sin(i * 2.1), 0.19 + 0.02 * sin(i * 2.1), 0.12);
+        box_mesh(sx - 0.14, sx + 0.14, -0.28, -0.11, -1.48, 1.48, wood)
+    };
+
+    // Steel rails
+    steel = rgb(0.62, 0.64, 0.68);
+    rail_dark = rgb(0.32, 0.30, 0.28);
+    r_pos_foot = box_mesh(x_min, x_max, -0.11, -0.07, gauge - 0.09, gauge + 0.09, rail_dark);
+    r_pos_head = box_mesh(x_min, x_max, -0.07, 0.0, gauge - 0.055, gauge + 0.055, steel);
+    r_neg_foot = box_mesh(x_min, x_max, -0.11, -0.07, -gauge - 0.09, -gauge + 0.09, rail_dark);
+    r_neg_head = box_mesh(x_min, x_max, -0.07, 0.0, -gauge - 0.055, -gauge + 0.055, steel);
+
+    combine([ballast, combine(sleepers), r_pos_foot, r_pos_head, r_neg_foot, r_neg_head])
+}
+
+// --- Steam Locomotive ---
+fn locomotive(gauge: float) -> Surface {
+    iron      = rgb(0.14, 0.15, 0.17);
+    smoke_col = rgb(0.10, 0.11, 0.13);
+    steel     = rgb(0.68, 0.70, 0.74);
+    brass     = rgb(0.86, 0.68, 0.24);
+    green     = rgb(0.11, 0.36, 0.22);
+    crimson   = rgb(0.70, 0.14, 0.12);
+    roof_col  = rgb(0.20, 0.21, 0.23);
+    glass     = rgb(0.18, 0.28, 0.36);
+
+    // Wheels
+    drivers_1 = wheel_pair(0.4, 0.95, 0.18, 14, gauge, steel, crimson);
+    drivers_2 = wheel_pair(2.6, 0.95, 0.18, 14, gauge, steel, crimson);
+    pony      = wheel_pair(5.0, 0.55, 0.15, 10, gauge, steel, crimson);
+
+    // Coupling rods & main connecting rods on both sides
+    rods_pos = combine([
+        box_mesh(0.25, 2.75, 0.56, 0.68, gauge + 0.10, gauge + 0.17, steel),
+        box_mesh(2.60, 4.70, 0.60, 0.70, gauge + 0.17, gauge + 0.23, steel),
+    ]);
+    rods_neg = combine([
+        box_mesh(0.25, 2.75, 0.56, 0.68, -gauge - 0.17, -gauge - 0.10, steel),
+        box_mesh(2.60, 4.70, 0.60, 0.70, -gauge - 0.23, -gauge - 0.17, steel),
+    ]);
+
+    // Main frame, running boards & buffer beam
+    frame = box_mesh(-3.35, 6.20, 0.90, 1.48, -0.78, 0.78, iron);
+    running_board_pos = box_mesh(-1.20, 5.95, 1.48, 1.58, 0.78, 1.24, iron);
+    running_board_neg = box_mesh(-1.20, 5.95, 1.48, 1.58, -1.24, -0.78, iron);
+    buffer_beam = box_mesh(6.15, 6.45, 0.85, 1.48, -1.32, 1.32, crimson);
+
+    // Front buffers
+    buf_pos = combine([
+        cyl_x(6.45, 6.75, 1.15, 0.75, 0.10, 0.10, 16, iron),
+        cyl_x(6.75, 6.82, 1.15, 0.75, 0.22, 0.22, 20, steel),
+    ]);
+    buf_neg = combine([
+        cyl_x(6.45, 6.75, 1.15, -0.75, 0.10, 0.10, 16, iron),
+        cyl_x(6.75, 6.82, 1.15, -0.75, 0.22, 0.22, 20, steel),
+    ]);
+
+    // Cowcatcher (slanted slats at the front)
+    cowcatcher = combine(range(-5, 6) |>> fn(i: int) -> Surface {
+        z = i * 0.20;
+        x_tip = 7.35 - abs(z) * 0.45;
+        x_top = 6.35 - abs(z) * 0.25;
+        gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+            px = lerp(x_tip, x_top, v);
+            py = lerp(0.16, 0.86, v);
+            pz = z + (u - 0.5) * 0.07;
+            (position: v3(px, py, pz), color: iron)
+        })
+    });
+    cow_base = box_mesh(6.15, 7.25, 0.14, 0.22, -1.10, 1.10, iron);
+
+    // Steam cylinders on sides
+    cyl_pos = cyl_x(4.15, 5.45, 0.72, gauge + 0.30, 0.42, 0.42, 24, green);
+    cyl_neg = cyl_x(4.15, 5.45, 0.72, -gauge - 0.30, 0.42, 0.42, 24, green);
+
+    // Boiler & Smokebox
+    boiler = cyl_x(-1.10, 4.40, 2.55, 0.0, 1.04, 1.04, 40, green);
+    smokebox = cyl_x(4.40, 5.85, 2.55, 0.0, 1.06, 1.06, 40, smoke_col);
+    smokebox_door = cyl_x(5.85, 6.08, 2.55, 0.0, 0.88, 0.45, 32, smoke_col);
+    door_latch = cyl_x(6.05, 6.18, 2.55, 0.0, 0.14, 0.14, 16, brass);
+
+    // Brass boiler bands
+    bands = combine([
+        cyl_x(-0.30, -0.22, 2.55, 0.0, 1.058, 1.058, 40, brass),
+        cyl_x(1.20, 1.28, 2.55, 0.0, 1.058, 1.058, 40, brass),
+        cyl_x(2.80, 2.88, 2.55, 0.0, 1.058, 1.058, 40, brass),
+        cyl_x(4.32, 4.42, 2.55, 0.0, 1.072, 1.072, 40, brass),
+    ]);
+
+    // Flared Smokestack
+    stack = combine([
+        cyl_y(5.10, 3.45, 3.70, 0.0, 0.38, 0.28, 28, smoke_col),
+        cyl_y(5.10, 3.70, 4.65, 0.0, 0.28, 0.36, 28, smoke_col),
+        cyl_y(5.10, 4.65, 4.78, 0.0, 0.36, 0.43, 28, brass),
+    ]);
+
+    // Sand dome & Steam dome
+    sand_dome = combine([
+        cyl_y(2.15, 3.45, 4.00, 0.0, 0.42, 0.38, 28, green),
+        cyl_y(2.15, 4.00, 4.18, 0.0, 0.38, 0.05, 28, brass),
+    ]);
+    steam_dome = combine([
+        cyl_y(0.45, 3.45, 4.10, 0.0, 0.46, 0.42, 28, brass),
+        cyl_y(0.45, 4.10, 4.30, 0.0, 0.42, 0.05, 28, brass),
+    ]);
+
+    // Brass Bell
+    bell = combine([
+        cyl_y(3.60, 3.55, 3.75, 0.0, 0.08, 0.08, 16, iron),
+        cyl_y(3.60, 3.75, 4.02, 0.0, 0.20, 0.12, 24, brass),
+    ]);
+
+    // Front Headlamp
+    headlamp = combine([
+        box_mesh(5.55, 5.95, 3.50, 3.65, -0.22, 0.22, iron),
+        cyl_x(5.55, 6.08, 3.88, 0.0, 0.24, 0.24, 24, brass),
+        cyl_x(6.08, 6.12, 3.88, 0.0, 0.20, 0.20, 24, rgb(1.0, 0.95, 0.72)),
+    ]);
+
+    // Cab with arched roof and side windows
+    cab_lower = box_mesh(-3.35, -1.05, 1.48, 2.75, -1.24, 1.24, green);
+    cab_front = box_mesh(-1.25, -1.05, 2.75, 3.92, -1.24, 1.24, green);
+    cab_pillar_f_pos = box_mesh(-1.35, -1.05, 2.75, 3.92, 1.10, 1.24, green);
+    cab_pillar_b_pos = box_mesh(-3.35, -2.95, 2.75, 3.92, 1.10, 1.24, green);
+    cab_pillar_m_pos = box_mesh(-2.25, -2.05, 2.75, 3.92, 1.10, 1.24, green);
+    cab_pillar_f_neg = box_mesh(-1.35, -1.05, 2.75, 3.92, -1.24, -1.10, green);
+    cab_pillar_b_neg = box_mesh(-3.35, -2.95, 2.75, 3.92, -1.24, -1.10, green);
+    cab_pillar_m_neg = box_mesh(-2.25, -2.05, 2.75, 3.92, -1.24, -1.10, green);
+    cab_win_pos = box_mesh(-2.95, -1.35, 2.80, 3.82, 1.12, 1.18, glass);
+    cab_win_neg = box_mesh(-2.95, -1.35, 2.80, 3.82, -1.18, -1.12, glass);
+
+    cab_roof = gridmesh(res_u: 2, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(-3.58, -0.88, u);
+        z = lerp(-1.36, 1.36, v);
+        arch = 0.28 * cos((v - 0.5) * pi);
+        (position: v3(x, 3.92 + arch, z), color: roof_col)
+    });
+
+    combine([
+        drivers_1, drivers_2, pony, rods_pos, rods_neg,
+        frame, running_board_pos, running_board_neg, buffer_beam,
+        buf_pos, buf_neg, cowcatcher, cow_base,
+        cyl_pos, cyl_neg, boiler, smokebox, smokebox_door, door_latch, bands,
+        stack, sand_dome, steam_dome, bell, headlamp,
+        cab_lower, cab_front,
+        cab_pillar_f_pos, cab_pillar_b_pos, cab_pillar_m_pos,
+        cab_pillar_f_neg, cab_pillar_b_neg, cab_pillar_m_neg,
+        cab_win_pos, cab_win_neg, cab_roof,
+    ])
+}
+
+// --- Coal Tender ---
+fn tender(gauge: float) -> Surface {
+    iron    = rgb(0.14, 0.15, 0.17);
+    steel   = rgb(0.68, 0.70, 0.74);
+    brass   = rgb(0.86, 0.68, 0.24);
+    green   = rgb(0.11, 0.36, 0.22);
+    crimson = rgb(0.70, 0.14, 0.12);
+    coal_c  = rgb(0.08, 0.08, 0.09);
+
+    w1 = wheel_pair(-5.3, 0.62, 0.16, 10, gauge, steel, crimson);
+    w2 = wheel_pair(-7.9, 0.62, 0.16, 10, gauge, steel, crimson);
+
+    coupling = box_mesh(-4.30, -3.30, 0.98, 1.14, -0.14, 0.14, iron);
+    chassis  = box_mesh(-9.10, -4.15, 0.88, 1.38, -1.24, 1.24, iron);
+    body     = box_mesh(-9.05, -4.20, 1.38, 3.05, -1.18, 1.18, green);
+    rim_top  = box_mesh(-9.12, -4.13, 3.02, 3.16, -1.25, 1.25, brass);
+    rear_buf = box_mesh(-9.25, -9.05, 0.88, 1.38, -1.28, 1.28, crimson);
+
+    // Mounded procedural coal pile
+    coal = gridmesh(res_u: 28, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(-8.95, -4.30, u);
+        z = lerp(-1.08, 1.08, v);
+        dome = sin(u * pi) * sin(v * pi);
+        lump = 0.10 * sin(x * 7.5 + z * 6.2) * cos(x * 4.3 - z * 8.1)
+             + 0.06 * sin(x * 13.0 - z * 11.0);
+        y = 3.06 + 0.68 * dome + lump * dome;
+        shade = 0.07 + 0.05 * clamp(lump * 6.0 + 0.5, 0.0, 1.0);
+        (position: v3(x, y, z), color: rgb(shade, shade, shade * 1.1))
+    });
+
+    combine([w1, w2, coupling, chassis, body, rim_top, rear_buf, coal])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    gauge = 0.95;
+    combine([
+        rail_track(-11.5, 9.5, gauge),
+        locomotive(gauge),
+        tender(gauge),
+    ])
+}
