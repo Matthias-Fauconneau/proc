@@ -3,60 +3,6 @@
 // stalked glossy eyes, articulated chelipeds (pincers with serrated teeth),
 // and four pairs of jointed walking legs resting on the ground plane.
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-type Frame  = (
-    position: Vec3,
-    tangent: Vec3,
-    normal: Vec3,
-    binormal: Vec3,
-    scale: Vec3,
-);
-
-let pi: float = 3.14159265359;
-
-// --- Math & Vector Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
-
-fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
-fn smoothstep(edge0: float, edge1: float, x: float) -> float {
-    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn bump(x: float, center: float, width: float) -> float {
-    d = (x - center) / width;
-    exp(-d * d)
-}
-
-fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
-
-fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
-
-fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
-
-fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
-
-fn norm3(v: Vec3) -> Vec3 {
-    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
-    scale3(v, inv)
-}
-
-fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-);
-
 fn upright_frame(curve: Spline, t: float) -> Frame {
     f = eval_frame(curve, t);
     world_up = (x: 0.0, y: 1.0, z: 0.0);

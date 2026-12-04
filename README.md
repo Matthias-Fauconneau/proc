@@ -137,7 +137,7 @@ Error[E0115]: Function `leaf_vertex` returned value of unexpected type
 ```fish
 git clone https://github.com/Matthias-Fauconneau/ulam.git
 cd ulam
-cargo run --release -- examples/triptych.ulam examples/triptych.glb
+cargo run --release -- examples/common.ulam examples/triptych.ulam examples/triptych.glb
 ```
 
 You can also pass multiple `.ulam` modules; they are concatenated in order before parsing (with diagnostics mapped back to each original file):

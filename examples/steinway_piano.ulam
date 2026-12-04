@@ -3,7 +3,7 @@
 // 3-way struts, tuning pins, and overstrung bass/treble strings.
 //
 // Compile with:
-//   cargo run --release -- examples/steinway_harp.ulam examples/steinway_piano.ulam
+//   cargo run --release -- examples/common.ulam examples/steinway_harp.ulam examples/steinway_piano.ulam
 
 // --- Sitka Spruce Soundboard (visible beneath the harp & through lightening holes) ---
 fn soundboard(y_top: float) -> Surface {

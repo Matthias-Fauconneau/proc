@@ -1,0 +1,175 @@
+// Shared Types, Math, Vector, Color, Transform, and Mesh Primitives for Examples
+// Usage: cargo run --release -- examples/common.ulam examples/<example>.ulam
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Scalar Math Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn bump(x: float, center: float, width: float) -> float {
+    d = (x - center) / width;
+    exp(-d * d)
+}
+
+// --- Vector & Color Helpers ---
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn len3(v: Vec3) -> float = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn lerp3(a: Vec3, b: Vec3, t: float) -> Vec3 = (
+    x: lerp(a.x, b.x, t),
+    y: lerp(a.y, b.y, t),
+    z: lerp(a.z, b.z, t),
+);
+
+fn lerp_color(a: Color, b: Color, t: float) -> Color = (
+    r: lerp(a.r, b.r, t),
+    g: lerp(a.g, b.g, t),
+    b: lerp(a.b, b.b, t),
+);
+
+// --- Frame & Surface Transform Helpers ---
+fn twist_frame(f: Frame, angle: float) -> Frame {
+    c = cos(angle);
+    s = sin(angle);
+    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
+    new_b = norm3(cross3(f.tangent, new_n));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: new_n,
+        binormal: new_b,
+        scale: f.scale,
+    )
+}
+
+fn rotate_x(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: c, z: sn);
+    n = (x: 1.0, y: 0.0, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_y(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: 1.0, z: 0.0);
+    n = (x: c, y: 0.0, z: -sn);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_z(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    n = (x: c, y: sn, z: 0.0);
+    t = (x: -sn, y: c, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+// --- Mesh Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: v3(x, y, z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}

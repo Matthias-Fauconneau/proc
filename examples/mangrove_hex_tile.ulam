@@ -3,49 +3,6 @@
 // seamless edge heights for edge-to-edge hex tiling, a 30°<->210° tidal creek,
 // grey mangroves with arching prop roots, pneumatophores, and propagules.
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-type Frame  = (
-    position: Vec3,
-    tangent: Vec3,
-    normal: Vec3,
-    binormal: Vec3,
-    scale: Vec3,
-);
-
-let pi: float = 3.14159265359;
-
-// --- Math & Vector Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
-fn smoothstep(edge0: float, edge1: float, x: float) -> float {
-    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
-
-fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
-
-fn norm3(v: Vec3) -> Vec3 {
-    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
-    scale3(v, inv)
-}
-
-fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-);
-
 fn ground_frame(px: float, py: float, pz: float, yaw: float, scl: float) -> Frame {
     c = cos(yaw);
     s = sin(yaw);
@@ -56,62 +13,6 @@ fn ground_frame(px: float, py: float, pz: float, yaw: float, scl: float) -> Fram
         binormal: (x: -s, y: 0.0, z: c),
         scale: (x: scl, y: scl, z: scl),
     )
-}
-
-fn twist_frame(f: Frame, angle: float) -> Frame {
-    c = cos(angle);
-    s = sin(angle);
-    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
-    new_b = norm3(cross3(f.tangent, new_n));
-    (
-        position: f.position,
-        tangent: f.tangent,
-        normal: new_n,
-        binormal: new_b,
-        scale: f.scale,
-    )
-}
-
-fn rotate_x(s: Surface, angle: float) -> Surface {
-    c = cos(angle);
-    sn = sin(angle);
-    t = (x: 0.0, y: c, z: sn);
-    n = (x: 1.0, y: 0.0, z: 0.0);
-    place(model: s, on: (
-        position: (x: 0.0, y: 0.0, z: 0.0),
-        tangent: t,
-        normal: n,
-        binormal: cross3(t, n),
-        scale: (x: 1.0, y: 1.0, z: 1.0),
-    ))
-}
-
-fn rotate_y(s: Surface, angle: float) -> Surface {
-    c = cos(angle);
-    sn = sin(angle);
-    t = (x: 0.0, y: 1.0, z: 0.0);
-    n = (x: c, y: 0.0, z: -sn);
-    place(model: s, on: (
-        position: (x: 0.0, y: 0.0, z: 0.0),
-        tangent: t,
-        normal: n,
-        binormal: cross3(t, n),
-        scale: (x: 1.0, y: 1.0, z: 1.0),
-    ))
-}
-
-fn rotate_z(s: Surface, angle: float) -> Surface {
-    c = cos(angle);
-    sn = sin(angle);
-    n = (x: c, y: sn, z: 0.0);
-    t = (x: -sn, y: c, z: 0.0);
-    place(model: s, on: (
-        position: (x: 0.0, y: 0.0, z: 0.0),
-        tangent: t,
-        normal: n,
-        binormal: cross3(t, n),
-        scale: (x: 1.0, y: 1.0, z: 1.0),
-    ))
 }
 
 // --- Regular Hexagon Geometry Helpers (vertices at 0, 60, 120, ...; flat edges at 30, 90, 150, ...) ---

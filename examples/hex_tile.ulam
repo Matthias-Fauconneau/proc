@@ -2,26 +2,6 @@
 // Features a chamfered basalt-slate hex body, glazed ceramic 6-fold rosette inlay,
 // and a metallic brass hex border ring (multi-material PBR + Worley stone grain).
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-
-let pi: float = 3.14159265359;
-
-// --- Math Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
-fn smoothstep(edge0: float, edge1: float, x: float) -> float {
-    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 // Exact regular hexagon radial profile (unit apothem = 1.0)
 fn hex_radius(theta: float) -> float {
     step = pi / 3.0;

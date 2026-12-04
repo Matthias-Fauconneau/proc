@@ -226,7 +226,7 @@ Multiple input modules are concatenated in order before parsing, while diagnosti
 
 #### Multi-Module Composition Rules
 - **Type aliases are global and unique:** All `type` aliases are hoisted into a single `TypeRegistry`; redeclaring a `type` name (e.g. `Vec3`) in a later module produces a duplicate type error. Dependent modules should omit shared `type` declarations defined in earlier modules.
-- **Top-level `let` and `fn` bindings shadow earlier ones:** Later modules can reuse helper functions and geometry builders from earlier modules while overriding `fn main(...) -> Surface` (and any other `let`/`fn` binding) in order. This lets a base module (e.g. `examples/steinway_harp.ulam`) remain standalone while a composite module (`examples/steinway_piano.ulam`) wraps and extends it via `cargo run --release -- examples/steinway_harp.ulam examples/steinway_piano.ulam`.
+- **Top-level `let` and `fn` bindings shadow earlier ones:** Later modules can reuse helper functions and geometry builders from earlier modules while overriding `fn main(...) -> Surface` (and any other `let`/`fn` binding) in order. For example, all `examples/*.ulam` share `examples/common.ulam` for common types and math/mesh helpers, and `examples/steinway_piano.ulam` extends `examples/steinway_harp.ulam` via `cargo run --release -- examples/common.ulam examples/steinway_harp.ulam examples/steinway_piano.ulam`.
 
 Matching `main` parameters of type `int`, `float`, or `bool` can be set via `--<name> <value>` or `--<name>=<value>`. Valueless `--<name>` sets a `bool` parameter to `true`; omitted `bool` (and other) parameters have no CLI default and either use their script default (e.g. `hollow: bool = false`) or are required.
 

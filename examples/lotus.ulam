@@ -1,26 +1,6 @@
 // Procedural Lotus Blossom & Lily Pad
 // Demonstrates structural typing, splines, frames, gridmesh, pipelines, and deterministic PRNG.
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-type Frame  = (
-    position: Vec3,
-    tangent: Vec3,
-    normal: Vec3,
-    binormal: Vec3,
-    scale: Vec3,
-);
-
-let pi: float = 3.14159265359;
-
-// --- Math Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
 fn mix_color(a: Color, b: Color, t: float) -> Color {
     k = clamp(t, 0.0, 1.0);
     (

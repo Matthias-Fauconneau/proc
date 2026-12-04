@@ -3,61 +3,6 @@
 // 4 surrounding alpha-helices with analytical Frenet-free ribbon frames,
 // continuous connecting loops, and a bound metallo-cofactor in the pocket.
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-type Frame  = (
-    position: Vec3,
-    tangent: Vec3,
-    normal: Vec3,
-    binormal: Vec3,
-    scale: Vec3,
-);
-
-let pi: float = 3.14159265359;
-
-// --- Math & Vector Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
-fn smoothstep(edge0: float, edge1: float, x: float) -> float {
-    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
-fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
-fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
-
-fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
-
-fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-);
-
-fn norm3(v: Vec3) -> Vec3 {
-    len = sqrt(dot3(v, v));
-    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
-    scale3(v, inv)
-}
-
-fn lerp3(a: Vec3, b: Vec3, t: float) -> Vec3 = (
-    x: lerp(a.x, b.x, t),
-    y: lerp(a.y, b.y, t),
-    z: lerp(a.z, b.z, t),
-);
-
-fn lerp_color(a: Color, b: Color, t: float) -> Color = (
-    r: lerp(a.r, b.r, t),
-    g: lerp(a.g, b.g, t),
-    b: lerp(a.b, b.b, t),
-);
-
 // Orthonormal basis perpendicular to axis `a`
 fn perp_basis_u(a: Vec3) -> Vec3 {
     ref_v = if abs(a.y) < 0.9 { (x: 0.0, y: 1.0, z: 0.0) } else { (x: 1.0, y: 0.0, z: 0.0) };

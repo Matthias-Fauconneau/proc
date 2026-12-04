@@ -3,30 +3,6 @@
 // multi-ring spline-swept tentacles with banded bioluminescent tips,
 // and a procedural coralline-encrusted reef rock base.
 
-type Vec3   = (x: float, y: float, z: float);
-type Color  = (r: float, g: float, b: float);
-type Vertex = (position: Vec3, color: Color);
-
-let pi: float = 3.14159265359;
-
-// --- Math & Vector Helpers ---
-fn clamp(x: float, lo: float, hi: float) -> float {
-    if x < lo { lo } else if x > hi { hi } else { x }
-}
-
-fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
-
-fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
-
-fn smoothstep(edge0: float, edge1: float, x: float) -> float {
-    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
-
-fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
-
 // --- Coralline Reef Rock Base ---
 fn reef_rock(seed: int) -> Surface {
     gridmesh(res_u: 64, res_v: 36, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {

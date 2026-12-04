@@ -1,9 +1,4 @@
-type Point = (x: float, y: float, z: float);
-type Vec = (x: float, y: float, z: float);
-type Color = (r: float, g: float, b: float);
-type Vertex = (position: Point, color: Color);
 
-let pi: float = 3.14159265359;
 
 // --- Entity 1: Twisted Ribbon Arch (Left: x = -16.0) ---
 let arch_radius: float = 5.0;
