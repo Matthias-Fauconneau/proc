@@ -154,22 +154,31 @@ fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, co
     ])
 }
 
-fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+fn cyl(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    ring_pt = fn(center: Vec3, a: float, r: float) -> Vec3 {
+        add3(center, add3(scale3(u_axis, cos(a) * r), scale3(v_axis, sin(a) * r)))
+    };
     body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         a = u * 2.0 * pi;
         r = lerp(r0, r1, v);
-        y = lerp(y0, y1, v);
-        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+        (position: ring_pt(lerp3(p0, p1, v), a, r), color: col)
     });
-    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-        a = u * 2.0 * pi;
-        r = v * r0;
-        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
-    });
-    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-        a = u * 2.0 * pi;
-        r = v * r1;
-        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
-    });
-    combine([body, cap0, cap1])
+    cap = fn(center: Vec3, radius: float) -> Surface {
+        gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+            (position: ring_pt(center, u * 2.0 * pi, v * radius), color: col)
+        })
+    };
+    combine([body, cap(p0, r0), cap(p1, r1)])
+}
+
+fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    cyl(v3(x0, cy, cz), v3(x1, cy, cz), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, col)
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    cyl(v3(cx, y0, cz), v3(cx, y1, cz), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, col)
+}
+
+fn cyl_z(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    cyl(v3(cx, cy, z0), v3(cx, cy, z1), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), r0, r1, res_u, col)
 }

@@ -13,26 +13,6 @@ fn violin_half_w(t: float) -> float {
 }
 
 // --- Primitives ---
-fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
-    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-        a = u * 2.0 * pi;
-        r = lerp(r0, r1, v);
-        x = lerp(x0, x1, v);
-        (position: v3(x, cy + cos(a) * r, cz + sin(a) * r), color: col)
-    });
-    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-        a = u * 2.0 * pi;
-        r = v * r0;
-        (position: v3(x0, cy + cos(a) * r, cz + sin(a) * r), color: col)
-    });
-    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
-        a = u * 2.0 * pi;
-        r = v * r1;
-        (position: v3(x1, cy + cos(a) * r, cz + sin(a) * r), color: col)
-    });
-    combine([body, cap0, cap1])
-}
-
 fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, col: Color) -> Surface {
     gridmesh(res_u: res_u, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
         f = eval_frame(curve, u);
