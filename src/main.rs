@@ -10,6 +10,7 @@ mod spline;
 mod surface;
 mod builtins;
 mod glb;
+mod highlight;
 
 use std::{
 	collections::HashSet,
@@ -28,7 +29,7 @@ use builtins::register_std_builtins;
 
 fn print_usage(program: &str) {
 	eprintln!(
-		"Usage: {} <input.ulam>... [output.glb] [-o <output.glb>] [--<param>[=<value>]]...",
+		"Usage: {} [--highlight] <input.ulam>... [output.glb] [-o <output.glb>] [--<param>[=<value>]]...",
 		program
 	);
 }
@@ -44,6 +45,7 @@ struct CliArgs {
 	input_paths: Vec<PathBuf>,
 	output_path: PathBuf,
 	script_params: Vec<CliParam>,
+	highlight: bool,
 }
 
 fn is_script_or_output_path(arg: &str) -> bool {
@@ -72,11 +74,14 @@ where
 	let mut positional: Vec<PathBuf> = Vec::new();
 	let mut explicit_output: Option<PathBuf> = None;
 	let mut script_params: Vec<CliParam> = Vec::new();
+	let mut highlight = false;
 
 	while let Some(arg) = iter.next() {
 		if arg == "--" {
 			positional.extend(iter.map(PathBuf::from));
 			break;
+		} else if arg == "--highlight" {
+			highlight = true;
 		} else if arg == "-o" || arg == "--output" {
 			let out = iter
 				.next()
@@ -134,6 +139,7 @@ where
 		input_paths: positional,
 		output_path,
 		script_params,
+		highlight,
 	})
 }
 
@@ -272,6 +278,7 @@ fn main() -> ExitCode {
 		input_paths,
 		output_path,
 		script_params,
+		highlight,
 	} = match parse_args(args.clone()) {
 		Ok(parsed) => parsed,
 		Err(err) => {
@@ -288,6 +295,11 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		},
 	};
+
+	if highlight {
+		print!("{}", highlight::highlight_to_ansi(source_map.combined()));
+		return ExitCode::SUCCESS;
+	}
 
 	let (program, parse_errors) = parser::parser().parse(source_map.combined()).into_output_errors();
 

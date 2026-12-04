@@ -1,0 +1,105 @@
+%YAML 1.2
+---
+name: Ulam
+file_extensions:
+  - ulam
+scope: source.ulam
+
+contexts:
+  main:
+    - include: comments
+    - include: declarations
+    - include: keywords
+    - include: literals
+    - include: builtins
+    - include: types
+    - include: calls
+    - include: fields
+    - include: operators
+    - include: punctuation
+
+  comments:
+    - match: //.*$
+      scope: comment.line.double-slash.ulam
+    - match: --.*$
+      scope: comment.line.double-dash.ulam
+
+  declarations:
+    - match: \b(type)\s+([a-zA-Z_][a-zA-Z0-9_]*)
+      captures:
+        1: keyword.declaration.type.ulam
+        2: entity.name.type.alias.ulam
+    - match: \b(let)\s+([a-zA-Z_][a-zA-Z0-9_]*)
+      captures:
+        1: keyword.declaration.binding.ulam
+        2: variable.other.constant.ulam
+    - match: \b(fn)\s+([a-zA-Z_][a-zA-Z0-9_]*)(?=\s*\()
+      captures:
+        1: keyword.declaration.function.ulam
+        2: entity.name.function.ulam
+    - match: \bfn\b
+      scope: keyword.declaration.function.ulam
+
+  keywords:
+    - match: \b(if|else)\b
+      scope: keyword.control.conditional.ulam
+
+  literals:
+    - match: \b(true|false)\b
+      scope: constant.language.boolean.ulam
+    - match: \b[0-9]+\.[0-9]*(?![a-zA-Z0-9_])
+      scope: constant.numeric.float.ulam
+    - match: \b[0-9]+\b
+      scope: constant.numeric.integer.ulam
+
+  builtins:
+    - match: \b(sin|cos|sqrt|abs|exp|int|range|rand|worley|place|spline|eval_frame|material|combine|gridmesh)\b(?=\s*\()
+      scope: support.function.builtin.ulam
+
+  types:
+    - match: \b(bool|int|float|Spline|Surface)\b
+      scope: support.type.primitive.ulam
+    - match: \b[A-Z][a-zA-Z0-9_]*\b
+      scope: entity.name.type.ulam
+
+  calls:
+    - match: \b([a-zA-Z_][a-zA-Z0-9_]*)\b(?=\s*\()
+      scope: entity.name.function.ulam
+
+  fields:
+    - match: (\.)([a-zA-Z_][a-zA-Z0-9_]*)
+      captures:
+        1: punctuation.accessor.ulam
+        2: variable.other.property.ulam
+    - match: \b([a-zA-Z_][a-zA-Z0-9_]*)\s*(:)
+      captures:
+        1: variable.other.member.ulam
+        2: punctuation.separator.colon.ulam
+
+  operators:
+    - match: \|>>|\|>
+      scope: keyword.operator.pipeline.ulam
+    - match: ->
+      scope: keyword.operator.arrow.ulam
+    - match: '&&|\|\||!'
+      scope: keyword.operator.logical.ulam
+    - match: <=|>=|==|!=|<|>
+      scope: keyword.operator.comparison.ulam
+    - match: '[+\-*/%]'
+      scope: keyword.operator.arithmetic.ulam
+    - match: '='
+      scope: keyword.operator.assignment.ulam
+
+  punctuation:
+    - match: ;
+      scope: punctuation.terminator.statement.ulam
+    - match: ','
+      scope: punctuation.separator.comma.ulam
+    - match: ':'
+      scope: punctuation.separator.colon.ulam
+    - match: '[{}]'
+      scope: punctuation.section.braces.ulam
+    - match: '[\[\]]'
+      scope: punctuation.section.brackets.ulam
+    - match: '[()]'
+      scope: punctuation.section.parens.ulam

@@ -1,0 +1,202 @@
+================================================================================
+Types, constants, and functions
+================================================================================
+
+// Line comment
+-- Also a line comment
+type Vec3 = (x: float, y: float, z: float);
+
+let pi: float = 3.14159;
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (comment)
+  (type_alias
+    name: (type_identifier
+      (identifier))
+    type: (record_type
+      (record_type_field
+        name: (identifier)
+        type: (primitive_type))
+      (record_type_field
+        name: (identifier)
+        type: (primitive_type))
+      (record_type_field
+        name: (identifier)
+        type: (primitive_type))))
+  (let_declaration
+    name: (identifier)
+    type: (primitive_type)
+    value: (float_literal))
+  (function_definition
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (type_identifier
+          (identifier)))
+      (parameter
+        name: (identifier)
+        type: (type_identifier
+          (identifier))))
+    return_type: (type_identifier
+      (identifier))
+    body: (record_literal
+      (record_field
+        name: (identifier)
+        value: (binary_expression
+          left: (field_expression
+            value: (identifier)
+            field: (identifier))
+          right: (field_expression
+            value: (identifier)
+            field: (identifier))))
+      (record_field
+        name: (identifier)
+        value: (binary_expression
+          left: (field_expression
+            value: (identifier)
+            field: (identifier))
+          right: (field_expression
+            value: (identifier)
+            field: (identifier))))
+      (record_field
+        name: (identifier)
+        value: (binary_expression
+          left: (field_expression
+            value: (identifier)
+            field: (identifier))
+          right: (field_expression
+            value: (identifier)
+            field: (identifier))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type))
+      (parameter
+        name: (identifier)
+        type: (primitive_type))
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (primitive_type)
+    body: (block
+      tail: (if_expression
+        condition: (binary_expression
+          left: (identifier)
+          right: (identifier))
+        consequence: (block
+          tail: (identifier))
+        alternative: (if_expression
+          condition: (binary_expression
+            left: (identifier)
+            right: (identifier))
+          consequence: (block
+            tail: (identifier))
+          alternative: (block
+            tail: (identifier)))))))
+
+================================================================================
+Pipelines, closures, and named arguments
+================================================================================
+
+fn main() -> Surface {
+    items = range(0, 10) |>> fn (i: int) -> float {
+        t = i * 0.1;
+        sin(t)
+    };
+    s = spline(points: [(x: 0.0, y: 0.0, z: 0.0)], closed: false);
+    gridmesh(profile: fn (u: float, v: float) -> Vec3 (x: u, y: v, z: 0.0))
+        |> combine
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    parameters: (parameter_list)
+    return_type: (primitive_type)
+    body: (block
+      (binding_statement
+        name: (identifier)
+        value: (binary_expression
+          left: (call_expression
+            function: (identifier)
+            arguments: (argument_list
+              (integer_literal)
+              (integer_literal)))
+          right: (closure_expression
+            parameters: (parameter_list
+              (parameter
+                name: (identifier)
+                type: (primitive_type)))
+            return_type: (primitive_type)
+            body: (block
+              (binding_statement
+                name: (identifier)
+                value: (binary_expression
+                  left: (identifier)
+                  right: (float_literal)))
+              tail: (call_expression
+                function: (identifier)
+                arguments: (argument_list
+                  (identifier)))))))
+      (binding_statement
+        name: (identifier)
+        value: (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (named_argument
+              name: (identifier)
+              value: (list_literal
+                (record_literal
+                  (record_field
+                    name: (identifier)
+                    value: (float_literal))
+                  (record_field
+                    name: (identifier)
+                    value: (float_literal))
+                  (record_field
+                    name: (identifier)
+                    value: (float_literal)))))
+            (named_argument
+              name: (identifier)
+              value: (boolean_literal)))))
+      tail: (binary_expression
+        left: (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (named_argument
+              name: (identifier)
+              value: (closure_expression
+                parameters: (parameter_list
+                  (parameter
+                    name: (identifier)
+                    type: (primitive_type))
+                  (parameter
+                    name: (identifier)
+                    type: (primitive_type)))
+                return_type: (type_identifier
+                  (identifier))
+                body: (record_literal
+                  (record_field
+                    name: (identifier)
+                    value: (identifier))
+                  (record_field
+                    name: (identifier)
+                    value: (identifier))
+                  (record_field
+                    name: (identifier)
+                    value: (float_literal)))))))
+        right: (identifier)))))

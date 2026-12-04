@@ -1,0 +1,20 @@
+{
+  "name": "tree-sitter-ulam",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for the Ulam procedural 3D modeling language",
+  "main": "bindings/node",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "ulam"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "tree-sitter-cli": "^0.24.0"
+  }
+}

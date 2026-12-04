@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "ulam",
+      "camelcase": "Ulam",
+      "scope": "source.ulam",
+      "file-types": [
+        "ulam"
+      ],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "indents": "queries/indents.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for the Ulam procedural 3D modeling language"
+  }
+}
