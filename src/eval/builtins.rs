@@ -253,7 +253,30 @@ pub fn register_core_builtins<'t>(ref mut env: &mut Environment<'t>) {
 			default: None,
 		}], f32::expected_type(), move |_, [x]:[&EvaluatedArg<'t>;1]| Ok(Value::Float(x.as_float()?.$id()))); )*}};
     }
-	builtin! {sin f32::sin, cos f32::cos, sqrt f32::sqrt, abs f32::abs, exp f32::exp}
+	builtin! {
+		sin f32::sin, cos f32::cos, tan f32::tan,
+		asin f32::asin, acos f32::acos,
+		sqrt f32::sqrt, abs f32::abs, exp f32::exp, ln f32::ln,
+		floor f32::floor, ceil f32::ceil, round f32::round, fract f32::fract
+	}
+	register(
+		env,
+		"atan2",
+		vec![
+			Parameter {
+				name: nospan("y"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("x"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+		],
+		f32::expected_type(),
+		|_, [y, x]: [&EvaluatedArg<'t>; _]| Ok(Value::Float(y.as_float()?.atan2(x.as_float()?))),
+	);
 	register(
 		env,
 		"int",

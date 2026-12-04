@@ -29,6 +29,9 @@
     <td><a href="examples/nautilus.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/nautilus.png" alt="nautilus" /></a></td>
     <td><a href="examples/windmill.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/windmill.png" alt="windmill" /></a></td>
   </tr>
+  <tr>
+    <td><a href="examples/fern_plant.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/fern_plant.png" alt="fern_plant" /></a></td>
+  </tr>
 </table>
 
 # μλ 

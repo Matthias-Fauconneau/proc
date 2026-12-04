@@ -20,30 +20,31 @@ Defined in [`examples/common.ulam`](../examples/common.ulam) (`#!/usr/bin/env -S
 - [`lerp`](../examples/common.ulam#L38)`(a: float, b: float, t: float) -> float` — Linearly interpolates between `a` (at `t = 0`) and `b` (at `t = 1`).
 - [`smoothstep`](../examples/common.ulam#L41-L44)`(edge0: float, edge1: float, x: float) -> float` — Smooth Hermite interpolation between `0.0` and `1.0` for `x` across `[edge0, edge1]`.
 - [`bump`](../examples/common.ulam#L47-L50)`(x: float, center: float, width: float) -> float` — Gaussian-like bell curve centered at `center` with characteristic half-width `width`.
+- [`pow`](../examples/common.ulam#L53-L61)`(base: float, exponent: float) -> float` — Raises `base` to the power `exponent` (returns `0.0` for `base <= 0.0` unless `exponent == 0.0`).
 
 ## Vector & Color Helpers
-- [`v3`](../examples/common.ulam#L55)`(x: float, y: float, z: float) -> Vec3` — Constructs a `Vec3` from `(x, y, z)`.
-- [`rgb`](../examples/common.ulam#L58)`(r: float, g: float, b: float) -> Color` — Constructs a `Color` from `(r, g, b)`.
-- [`add3`](../examples/common.ulam#L61)`(a: Vec3, b: Vec3) -> Vec3` — Vector addition `a + b`.
-- [`sub3`](../examples/common.ulam#L64)`(a: Vec3, b: Vec3) -> Vec3` — Vector subtraction `a - b`.
-- [`scale3`](../examples/common.ulam#L67)`(v: Vec3, s: float) -> Vec3` — Scales vector `v` by scalar `s`.
-- [`dot3`](../examples/common.ulam#L70)`(a: Vec3, b: Vec3) -> float` — Dot product `a · b`.
-- [`cross3`](../examples/common.ulam#L73)`(a: Vec3, b: Vec3) -> Vec3` — Cross product `a × b`.
-- [`len3`](../examples/common.ulam#L80)`(v: Vec3) -> float` — Euclidean length `|v|`.
-- [`norm3`](../examples/common.ulam#L83-L87)`(v: Vec3) -> Vec3` — Unit vector in the direction of `v` (returns `v` unchanged if `|v| <= 1e-6`).
-- [`lerp3`](../examples/common.ulam#L90)`(a: Vec3, b: Vec3, t: float) -> Vec3` — Component-wise linear interpolation between `a` and `b` by `t`.
-- [`lerp_color`](../examples/common.ulam#L97)`(a: Color, b: Color, t: float) -> Color` — Channel-wise linear interpolation between colors `a` and `b` by `t`.
+- [`v3`](../examples/common.ulam#L66)`(x: float, y: float, z: float) -> Vec3` — Constructs a `Vec3` from `(x, y, z)`.
+- [`rgb`](../examples/common.ulam#L69)`(r: float, g: float, b: float) -> Color` — Constructs a `Color` from `(r, g, b)`.
+- [`add3`](../examples/common.ulam#L72)`(a: Vec3, b: Vec3) -> Vec3` — Vector addition `a + b`.
+- [`sub3`](../examples/common.ulam#L75)`(a: Vec3, b: Vec3) -> Vec3` — Vector subtraction `a - b`.
+- [`scale3`](../examples/common.ulam#L78)`(v: Vec3, s: float) -> Vec3` — Scales vector `v` by scalar `s`.
+- [`dot3`](../examples/common.ulam#L81)`(a: Vec3, b: Vec3) -> float` — Dot product `a · b`.
+- [`cross3`](../examples/common.ulam#L84)`(a: Vec3, b: Vec3) -> Vec3` — Cross product `a × b`.
+- [`len3`](../examples/common.ulam#L91)`(v: Vec3) -> float` — Euclidean length `|v|`.
+- [`norm3`](../examples/common.ulam#L94-L98)`(v: Vec3) -> Vec3` — Unit vector in the direction of `v` (returns `v` unchanged if `|v| <= 1e-6`).
+- [`lerp3`](../examples/common.ulam#L101)`(a: Vec3, b: Vec3, t: float) -> Vec3` — Component-wise linear interpolation between `a` and `b` by `t`.
+- [`lerp_color`](../examples/common.ulam#L108)`(a: Color, b: Color, t: float) -> Color` — Channel-wise linear interpolation between colors `a` and `b` by `t`.
 
 ## Frame & Surface Transform Helpers
-- [`twist_frame`](../examples/common.ulam#L106-L118)`(f: Frame, angle: float) -> Frame` — Rotates `f.normal` and `f.binormal` around `f.tangent` by `angle` radians.
-- [`rotate_x`](../examples/common.ulam#L121-L133)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the X axis by `angle` radians.
-- [`rotate_y`](../examples/common.ulam#L136-L148)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the Y axis by `angle` radians.
-- [`rotate_z`](../examples/common.ulam#L151-L163)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the Z axis by `angle` radians.
+- [`twist_frame`](../examples/common.ulam#L117-L129)`(f: Frame, angle: float) -> Frame` — Rotates `f.normal` and `f.binormal` around `f.tangent` by `angle` radians.
+- [`rotate_x`](../examples/common.ulam#L132-L144)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the X axis by `angle` radians.
+- [`rotate_y`](../examples/common.ulam#L147-L159)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the Y axis by `angle` radians.
+- [`rotate_z`](../examples/common.ulam#L162-L174)`(s: Surface, angle: float) -> Surface` — Rotates surface `s` around the Z axis by `angle` radians.
 
 ## Mesh Primitives
-- [`quad_face`](../examples/common.ulam#L168-L175)`(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, color: Color) -> Surface` — Bilinear quad surface from four corner points `p0`, `p1`, `p2`, `p3`.
-- [`box_mesh`](../examples/common.ulam#L178-L195)`(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, color: Color) -> Surface` — Axis-aligned closed box spanning `[x0, x1] × [y0, y1] × [z0, z1]`.
-- [`cyl`](../examples/common.ulam#L199-L214)`(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Tapered, capped cylinder from `p0` (radius `r0`) to `p1` (radius `r1`) in the radial plane spanned by `u_axis` and `v_axis` with `res_u` radial segments.
-- [`cyl_x`](../examples/common.ulam#L217-L219)`(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — X-axis-aligned tapered, capped cylinder from `x0` to `x1` centered at `(cy, cz)`.
-- [`cyl_y`](../examples/common.ulam#L222-L224)`(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Y-axis-aligned tapered, capped cylinder from `y0` to `y1` centered at `(cx, cz)`.
-- [`cyl_z`](../examples/common.ulam#L227-L229)`(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Z-axis-aligned tapered, capped cylinder from `z0` to `z1` centered at `(cx, cy)`.
+- [`quad_face`](../examples/common.ulam#L179-L186)`(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, color: Color) -> Surface` — Bilinear quad surface from four corner points `p0`, `p1`, `p2`, `p3`.
+- [`box_mesh`](../examples/common.ulam#L189-L206)`(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, color: Color) -> Surface` — Axis-aligned closed box spanning `[x0, x1] × [y0, y1] × [z0, z1]`.
+- [`cyl`](../examples/common.ulam#L210-L225)`(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Tapered, capped cylinder from `p0` (radius `r0`) to `p1` (radius `r1`) in the radial plane spanned by `u_axis` and `v_axis` with `res_u` radial segments.
+- [`cyl_x`](../examples/common.ulam#L228-L230)`(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — X-axis-aligned tapered, capped cylinder from `x0` to `x1` centered at `(cy, cz)`.
+- [`cyl_y`](../examples/common.ulam#L233-L235)`(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Y-axis-aligned tapered, capped cylinder from `y0` to `y1` centered at `(cx, cz)`.
+- [`cyl_z`](../examples/common.ulam#L238-L240)`(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, color: Color) -> Surface` — Z-axis-aligned tapered, capped cylinder from `z0` to `z1` centered at `(cx, cy)`.

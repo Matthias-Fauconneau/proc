@@ -40,8 +40,8 @@ Follow the exact language specification:
   - Pipelines: `x |> f(a)` passes `x` as the first argument to `f`; `xs |>> f` maps `f` over list `xs`.
 
 - Builtins:
-  - Math: `sin(x)`, `cos(x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `int(x)`
-  - PRNG & Cellular Noise: `rand(seed, x, y, z)` -> `float` in `[0.0, 1.0)`; `worley(seed, x, y, z?)` -> `(d1, d2, edge, hash, id)`
+  - Math: `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan2(y, x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `ln(x)`, `floor(x)`, `ceil(x)`, `round(x)`, `fract(x)`, `int(x)`
+  - PRNG & Noise: `rand(seed, x, y, z)` -> `float` in `[0.0, 1.0)`; `noise(seed, x, y, z?)` -> `float` in `[-1.0, 1.0]`; `worley(seed, x, y, z?)` -> `(d1, d2, edge, hash, id)`
   - Collections: `range(start, stop)` -> `[int]`
   - Geometry: `gridmesh(res_u, res_v, eval_point, tex_res?)`, `combine(surfaces)`, `material(surface, roughness?, metallic?)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
   - Note: `gridmesh` invokes `eval_point` with named arguments `u` and `v`, so its parameters MUST be named `u` and `v`.
@@ -156,9 +156,18 @@ These functions take positional arguments:
 | --- | --- | --- |
 | `sin` | `sin(x: float) -> float` | Sine of `x` (radians) |
 | `cos` | `cos(x: float) -> float` | Cosine of `x` (radians) |
+| `tan` | `tan(x: float) -> float` | Tangent of `x` (radians) |
+| `asin` | `asin(x: float) -> float` | Arcsine of `x` (radians) |
+| `acos` | `acos(x: float) -> float` | Arccosine of `x` (radians) |
+| `atan2` | `atan2(y: float, x: float) -> float` | Four-quadrant arctangent $\operatorname{atan2}(y, x)$ (radians) |
 | `sqrt` | `sqrt(x: float) -> float` | Square root of `x` |
 | `abs` | `abs(x: float) -> float` | Absolute value of `x` |
 | `exp` | `exp(x: float) -> float` | Natural exponential $e^x$ |
+| `ln` | `ln(x: float) -> float` | Natural logarithm $\ln(x)$ |
+| `floor` | `floor(x: float) -> float` | Largest integer $\le x$ as `float` |
+| `ceil` | `ceil(x: float) -> float` | Smallest integer $\ge x$ as `float` |
+| `round` | `round(x: float) -> float` | Nearest integer to `x` as `float` |
+| `fract` | `fract(x: float) -> float` | Fractional part `x - trunc(x)` |
 | `int` | `int(x: float) -> int` | Truncates `float` to `int` |
 
 > [!TIP]
@@ -169,6 +178,7 @@ These functions take positional arguments:
 | Function | Signature | Description |
 | --- | --- | --- |
 | `rand` | `rand(seed: int, x: int, y: int, z: int) -> float` | Stateless 64-bit spatial hash returning a deterministic value in `[0.0, 1.0)` |
+| `noise` | `noise(seed: int, x: float, y: float, z: float?) -> float` | Continuous 2D (when `z` is omitted) or 3D Perlin gradient noise in `[-1.0, 1.0]` |
 | `worley` | `worley(seed: int, x: float, y: float, z: float?) -> (d1: float, d2: float, edge: float, hash: float, id: int)` | Deterministic 2D (when `z` is omitted) or 3D Worley/Voronoi cellular noise: nearest (`d1`) and second-nearest (`d2`) feature distances, border distance `edge = d2 - d1`, per-cell `hash` in `[0.0, 1.0)`, and integer `id`. |
 
 All procedural randomness is pure and reproducible across runs and platforms. Vary `(x, y, z)` (e.g. item index, parameter channel, branch level) to obtain independent random values from the same `seed`.

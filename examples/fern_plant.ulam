@@ -1,0 +1,340 @@
+#!/usr/bin/env -S ulam common.ulam fern_plant.ulam
+// Procedural Botanical Fern Plant (Multi-Frond Rosette)
+// Demonstrates golden-angle phyllotaxis with organic irregularity, twisted
+// arching rachises, sub-opposite lobed pinnae, and unfurling fiddleheads.
+
+// --- Rhizome Crown & Mossy Base ---
+fn build_crown(seed: int) -> Surface {
+    mound = gridmesh(res_u: 32, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        nx = cos(theta) * (1.0 - v) * 2.2;
+        nz = sin(theta) * (1.0 - v) * 2.2;
+        w = worley(seed, nx, nz, v * 2.0);
+        n = noise(seed + 3, nx * 1.6, nz * 1.6, v * 2.5);
+        r_base = 1.75 * (1.0 - v * 0.86);
+        r = r_base * (0.86 + 0.24 * w.d1 + 0.10 * n) * sin(clamp(v * 0.85 + 0.15, 0.0, 1.0) * pi * 0.5 + 0.35);
+        y = sin(v * pi * 0.5) * 1.15 - 0.15 + (w.edge - 0.2) * 0.12 + n * 0.08;
+
+        // Dark fibrous rhizome scales with irregular mossy-olive patches
+        moss = smoothstep(0.15, 0.70, 1.0 - v) * smoothstep(0.25, 0.75, w.hash + n * 0.25);
+        base_col = rgb(
+            lerp(0.14, 0.09, moss),
+            lerp(0.09, 0.19, moss),
+            lerp(0.05, 0.04, moss),
+        );
+        (
+            position: v3(cos(theta) * r, y, sin(theta) * r),
+            color: base_col,
+        )
+    });
+
+    nubs = range(0, 16) |>> fn(i: int) -> Surface {
+        ang = i * 2.399963 + (rand(seed, i, 90, 0) - 0.5) * 0.6;
+        rad = 0.45 + rand(seed, i, 91, 0) * 0.85;
+        h = 0.28 + rand(seed, i, 92, 0) * 0.55;
+        cx = cos(ang) * rad;
+        cz = sin(ang) * rad;
+        cyl_y(cx, 0.0, h, cz, 0.15, 0.04, 7, rgb(0.16, 0.10, 0.05))
+    };
+
+    combine([mound, combine(nubs)])
+}
+
+// --- Unfurling Fiddlehead (Crozier) ---
+fn build_fiddlehead(
+    seed: int,
+    idx: int,
+    azimuth: float,
+    stem_height: float,
+    lean: float,
+    scl: float
+) -> Surface {
+    coil_radius = 0.52 * scl;
+    dir_x = cos(azimuth);
+    dir_z = sin(azimuth);
+    side_x = -dir_z;
+    side_z = dir_x;
+    lateral_bend = (rand(seed, idx, 81, 0) - 0.5) * 0.9;
+    turns = 2.7 + rand(seed, idx, 82, 0) * 0.8;
+
+    pts = range(0, 22) |>> fn(k: int) -> Vec3 {
+        t = k / 21.0;
+        if t < 0.42 {
+            u = t / 0.42;
+            r_out = lean * u * u * 0.75;
+            sway = lateral_bend * sin(u * pi * 0.6);
+            y = stem_height * u;
+            v3(dir_x * r_out + side_x * sway, y, dir_z * r_out + side_z * sway)
+        } else {
+            u = (t - 0.42) / 0.58;
+            ang = u * turns * pi;
+            rad = coil_radius * (1.0 - 0.72 * u);
+            cx = lean * 0.75 + coil_radius * 0.35;
+            cy = stem_height;
+            sway = lateral_bend * (1.0 + u * 0.25);
+            local_r = cx + sin(ang) * rad;
+            local_y = cy + (1.0 - cos(ang)) * rad * 0.85 - u * 0.25 * coil_radius;
+            v3(dir_x * local_r + side_x * sway, local_y, dir_z * local_r + side_z * sway)
+        }
+    };
+
+    curve = spline(pts);
+
+    gridmesh(res_u: 52, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        radius = (0.14 * scl) * (1.0 - 0.78 * u) * (1.0 + 0.18 * exp(-12.0 * u));
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+        coil_mix = smoothstep(0.15, 0.65, u);
+        (
+            position: add3(f.position, offset),
+            color: rgb(
+                lerp(0.18, 0.21, coil_mix),
+                lerp(0.12, 0.42, coil_mix),
+                lerp(0.04, 0.05, coil_mix),
+            ),
+        )
+    })
+}
+
+// --- Frond Rachis (Arching & Naturally Twisting Stem) ---
+fn build_rachis_spline(
+    seed: int,
+    idx: int,
+    length: float,
+    arch_height: float,
+    reach: float,
+    droop_tip: float
+) -> Spline {
+    s = length / 13.5;
+    nz = idx * 1.73;
+    w1 = noise(seed + 11, 0.5, nz) * 1.4;
+    w2 = noise(seed + 11, 1.3, nz) * 2.2;
+    w3 = noise(seed + 11, 2.2, nz) * 2.8;
+    h_jit1 = 1.0 + noise(seed + 12, 0.7, nz) * 0.12;
+    h_jit2 = 1.0 + noise(seed + 12, 1.6, nz) * 0.12;
+
+    spline([
+        v3(0.0,      0.15,                                  0.0),
+        v3(w1 * 0.3, arch_height * 0.42 * h_jit1,           reach * 0.12),
+        v3(w1 * 0.9, arch_height * 0.80 * h_jit2,           reach * 0.34),
+        v3(w2,       arch_height * 1.00,                    reach * 0.60),
+        v3(w2 + w3 * 0.35, arch_height * 0.92 - droop_tip * 0.38 * s, reach * 0.84),
+        v3(w2 + w3 * 0.65, arch_height * 0.74 - droop_tip * s,        reach * 1.02),
+    ])
+}
+
+fn rachis_tube(curve: Spline, base_radius: float, green_tint: float) -> Surface {
+    gridmesh(res_u: 40, res_v: 9, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        radius = base_radius * (1.0 - 0.88 * u) * (1.0 + 0.18 * exp(-16.0 * u));
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+
+        green_mix = smoothstep(0.04, 0.38, u);
+        (
+            position: add3(f.position, offset),
+            color: rgb(
+                lerp(0.12, 0.07 + green_tint * 0.03, green_mix),
+                lerp(0.07, 0.22 + green_tint * 0.06, green_mix),
+                lerp(0.03, 0.04, green_mix),
+            ),
+        )
+    })
+}
+
+// --- Pinna (Organic Serrated & Undulating Leaflet) ---
+fn pinna_blade(
+    seed: int,
+    length: float,
+    half_width: float,
+    droop: float,
+    curve_fwd: float,
+    lobe_depth: float,
+    wave_amp: float,
+    wave_phase: float,
+    tint: float,
+    tier_bright: float,
+    warm_tip: float
+) -> Surface {
+    gridmesh(res_u: 18, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        s = (v - 0.5) * 2.0;
+        n_edge = noise(seed + 41, u * 4.2 + wave_phase, s * 1.5);
+        n_mottle = noise(seed + 42, u * 3.0 + wave_phase, s * 2.5);
+
+        base_env = sin(u * pi);
+        taper = 1.0 - 0.44 * u;
+        // Organic non-repeating serration modulated by continuous noise
+        teeth = sin(u * pi * 10.0 + wave_phase * 0.3 + n_edge * 1.4) + 0.55 * n_edge;
+        serration = 1.0 + lobe_depth * teeth * smoothstep(0.08, 0.24, u) * (1.0 - u);
+        width_profile = base_env * taper * serration;
+
+        falcate = -curve_fwd * u * u * length;
+        x = s * half_width * width_profile + falcate;
+        y = u * length;
+
+        rib = (1.0 - u) * exp(-24.0 * s * s);
+        cup = (s * s) * 0.16 * width_profile;
+        // Continuous noise-driven margin undulation
+        undulate = wave_amp * n_edge * abs(s) * smoothstep(0.08, 0.45, u);
+        z = -droop * u * u * length + rib * 0.065 + cup + undulate;
+
+        edge = abs(s);
+        tip_warm = warm_tip * smoothstep(0.55, 1.0, u);
+        (
+            position: v3(x, y, z),
+            color: rgb(
+                0.042 + u * 0.065 + edge * 0.025 + tint * 0.018 + tier_bright * 0.04 + tip_warm * 0.09 + n_mottle * 0.010,
+                0.165 + u * 0.130 + rib * 0.060 + tint * 0.028 + tier_bright * 0.09 + tip_warm * 0.02 + n_mottle * 0.022,
+                0.030 + u * 0.026 + rib * 0.018 + tier_bright * 0.015,
+            ),
+        )
+    })
+}
+
+// --- Lateral Frame Orientation for Paired Pinnae ---
+fn lateral_frame(
+    f: Frame,
+    side: float,
+    sweep_fwd: float,
+    lift: float,
+    roll: float,
+    scl: float
+) -> Frame {
+    out_dir = add3(
+        add3(scale3(f.normal, side), scale3(f.tangent, sweep_fwd)),
+        scale3(f.binormal, lift),
+    );
+    new_tangent = norm3(out_dir);
+    raw_binormal = norm3(cross3(f.tangent, new_tangent));
+    raw_normal = norm3(cross3(new_tangent, raw_binormal));
+
+    c = cos(roll);
+    sn = sin(roll);
+    new_normal = add3(scale3(raw_normal, c), scale3(raw_binormal, sn));
+    new_binormal = norm3(cross3(new_tangent, new_normal));
+
+    (
+        position: f.position,
+        tangent: new_tangent,
+        normal: new_normal,
+        binormal: new_binormal,
+        scale: v3(scl, scl, scl),
+    )
+}
+
+// --- Single Complete Frond ---
+fn build_frond(
+    seed: int,
+    idx: int,
+    azimuth: float,
+    length: float,
+    arch_height: float,
+    reach: float,
+    droop_tip: float,
+    max_pinna_len: float,
+    tier_bright: float,
+    warm_tip: float
+) -> Surface {
+    curve = build_rachis_spline(seed, idx, length, arch_height, reach, droop_tip);
+    stem = rachis_tube(curve, 0.17 * (length / 13.0), tier_bright);
+
+    // Vary leaflet count and rachis twist per frond
+    num_pairs = 18 + int(rand(seed, idx, 20, 0) * 7.0);
+    twist_base = (rand(seed, idx, 21, 0) - 0.5) * 0.45;
+    twist_tip = (rand(seed, idx, 22, 0) - 0.5) * 0.70;
+    petiole_start = 0.13 + rand(seed, idx, 23, 0) * 0.06;
+
+    pinnae_pairs = range(0, num_pairs) |>> fn(i: int) -> Surface {
+        frac = i / (num_pairs - 1.0);
+        // Sub-opposite staggering along the rachis
+        t_l = clamp(lerp(petiole_start, 0.97, frac) + (rand(seed, idx * 41 + i, 10, 0) - 0.5) * 0.018, 0.10, 0.98);
+        t_r = clamp(lerp(petiole_start, 0.97, frac) + (rand(seed, idx * 41 + i, 11, 0) - 0.5) * 0.018, 0.10, 0.98);
+
+        f_l = twist_frame(eval_frame(curve, t_l), lerp(twist_base, twist_tip, frac));
+        f_r = twist_frame(eval_frame(curve, t_r), lerp(twist_base, twist_tip, frac));
+
+        envelope = sin(clamp(frac * 0.86 + 0.14, 0.0, 1.0) * pi) * (1.0 - 0.62 * frac * frac);
+        len = 0.60 + max_pinna_len * envelope;
+        hw = 0.12 + 0.34 * envelope;
+
+        // Serration softens from lower/mid pinnae toward the frond apex
+        lobe_depth = 0.16 * (1.0 - 0.55 * frac);
+
+        var_l = 0.85 + rand(seed, idx * 41 + i, 1, 0) * 0.28;
+        var_r = 0.85 + rand(seed, idx * 41 + i, 2, 0) * 0.28;
+        lift_l = 0.08 + (rand(seed, idx * 41 + i, 3, 0) - 0.5) * 0.24;
+        lift_r = 0.08 + (rand(seed, idx * 41 + i, 4, 0) - 0.5) * 0.24;
+        tint_l = rand(seed, idx * 41 + i, 5, 0) - 0.5;
+        tint_r = rand(seed, idx * 41 + i, 6, 0) - 0.5;
+        roll_l = -0.14 + (rand(seed, idx * 41 + i, 7, 0) - 0.5) * 0.32;
+        roll_r =  0.14 + (rand(seed, idx * 41 + i, 8, 0) - 0.5) * 0.32;
+        droop_l = 0.08 + rand(seed, idx * 41 + i, 12, 0) * 0.14;
+        droop_r = 0.08 + rand(seed, idx * 41 + i, 13, 0) * 0.14;
+        phase_l = rand(seed, idx * 41 + i, 14, 0) * 6.28;
+        phase_r = rand(seed, idx * 41 + i, 15, 0) * 6.28;
+
+        blade_l = pinna_blade(seed, len, hw, droop_l, 0.05 + rand(seed, idx * 41 + i, 16, 0) * 0.05, lobe_depth, 0.11, phase_l, tint_l, tier_bright, warm_tip);
+        blade_r = pinna_blade(seed, len, hw, droop_r, 0.05 + rand(seed, idx * 41 + i, 17, 0) * 0.05, lobe_depth, 0.11, phase_r, tint_r, tier_bright, warm_tip);
+
+        fwd_l = lerp(0.20, 0.68, frac) + (rand(seed, idx * 41 + i, 18, 0) - 0.5) * 0.14;
+        fwd_r = lerp(0.20, 0.68, frac) + (rand(seed, idx * 41 + i, 19, 0) - 0.5) * 0.14;
+        frame_l = lateral_frame(f_l, -1.0, fwd_l, lift_l, roll_l, var_l);
+        frame_r = lateral_frame(f_r,  1.0, fwd_r, lift_r, roll_r, var_r);
+
+        combine([
+            place(model: blade_l, on: frame_l),
+            place(model: blade_r, on: frame_r),
+        ])
+    };
+
+    frond_local = combine([stem, combine(pinnae_pairs)]);
+    rotate_y(frond_local, azimuth)
+}
+
+// --- Full Rosette Assembly ---
+fn main(seed: int) -> Surface {
+    golden_angle = 2.39996323;
+    crown = build_crown(seed);
+
+    // 4 central unfurling fiddleheads at varied heights and leans
+    fiddleheads = range(0, 4) |>> fn(i: int) -> Surface {
+        az = i * golden_angle + (rand(seed, i, 50, 0) - 0.5) * 0.55;
+        h = 3.6 + i * 0.75 + rand(seed, i, 51, 0) * 0.9;
+        lean = 0.6 + rand(seed, i, 52, 0) * 0.75;
+        scl = 0.85 + rand(seed, i, 53, 0) * 0.45;
+        build_fiddlehead(seed, i, az, h, lean, scl)
+    };
+
+    // Continuous spiral of 18 fronds from young upright inner fronds to mature spreading outer fronds
+    fronds = range(0, 18) |>> fn(i: int) -> Surface {
+        idx = 10 + i;
+        u = i / 17.0; // 0 = innermost/youngest, 1 = outermost/oldest
+        az = (i + 4) * golden_angle + (rand(seed, idx, 10, 0) - 0.5) * 0.38;
+
+        len = lerp(9.0, 14.2, smoothstep(0.0, 0.7, u)) + (rand(seed, idx, 11, 0) - 0.5) * 2.4;
+        arch_h = lerp(8.8, 4.4, u) + (rand(seed, idx, 12, 0) - 0.5) * 1.8;
+        reach = lerp(5.6, 12.2, u) + (rand(seed, idx, 13, 0) - 0.5) * 2.0;
+        droop_tip = lerp(0.2, 2.7, u) + rand(seed, idx, 14, 0) * 0.7;
+        max_pinna = lerp(2.1, 3.2, smoothstep(0.0, 0.6, u)) + (rand(seed, idx, 15, 0) - 0.5) * 0.45;
+
+        // Inner fronds brighter chartreuse; outer mature fronds deeper forest green with subtle warm tips
+        tier_bright = (1.0 - u) * 0.90;
+        warm_tip = smoothstep(0.65, 1.0, u) * rand(seed, idx, 16, 0);
+
+        build_frond(seed, idx, az, len, arch_h, reach, droop_tip, max_pinna, tier_bright, warm_tip)
+    };
+
+    combine([
+        crown,
+        combine(fiddleheads),
+        combine(fronds),
+    ])
+}

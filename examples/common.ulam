@@ -49,6 +49,17 @@ fn bump(x: float, center: float, width: float) -> float {
     exp(-d * d)
 }
 
+/// Raises `base` to the power `exponent` (returns `0.0` for `base <= 0.0` unless `exponent == 0.0`).
+fn pow(base: float, exponent: float) -> float {
+    if exponent == 0.0 {
+        1.0
+    } else if base <= 0.0 {
+        0.0
+    } else {
+        exp(exponent * ln(base))
+    }
+}
+
 // --- Vector & Color Helpers ---
 
 /// Constructs a `Vec3` from `(x, y, z)`.

@@ -262,6 +262,111 @@ pub fn register_std_builtins<'t>(env: &mut Environment<'t>) {
 		},
 	);
 
+	// --- Continuous Perlin Gradient Noise ---
+	register(
+		env,
+		"noise",
+		vec![
+			Parameter {
+				name: nospan("seed"),
+				ty: nospan(u64::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("x"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("y"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+			Parameter {
+				name: nospan("z"),
+				ty: nospan(f32::expected_type()),
+				default: None,
+			},
+		],
+		f32::expected_type(),
+		move |_, args: &mut Args| {
+			let seed = args.get::<i64>("seed")? as u64;
+			let px = args.get::<f32>("x")?;
+			let py = args.get::<f32>("y")?;
+			let pz_opt = args.named::<f32>("z")?;
+
+			#[inline]
+			fn fade(t: f32) -> f32 {
+				t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+			}
+			#[inline]
+			fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+				a + t * (b - a)
+			}
+
+			let ix = px.floor() as i64;
+			let iy = py.floor() as i64;
+			let fx = px - ix as f32;
+			let fy = py - iy as f32;
+			let u = fade(fx);
+			let v = fade(fy);
+
+			let val = if let Some(pz) = pz_opt {
+				const GRADS3: [[f32; 3]; 12] = [
+					[1.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [-1.0, -1.0, 0.0],
+					[1.0, 0.0, 1.0], [-1.0, 0.0, 1.0], [1.0, 0.0, -1.0], [-1.0, 0.0, -1.0],
+					[0.0, 1.0, 1.0], [0.0, -1.0, 1.0], [0.0, 1.0, -1.0], [0.0, -1.0, -1.0],
+				];
+				let grad3 = |gx: i64, gy: i64, gz: i64, dx: f32, dy: f32, dz: f32| -> f32 {
+					let g = GRADS3[(hash_u64(seed, gx, gy, gz) % 12) as usize];
+					g[0] * dx + g[1] * dy + g[2] * dz
+				};
+
+				let iz = pz.floor() as i64;
+				let fz = pz - iz as f32;
+				let w = fade(fz);
+
+				let n000 = grad3(ix,     iy,     iz,     fx,       fy,       fz);
+				let n100 = grad3(ix + 1, iy,     iz,     fx - 1.0, fy,       fz);
+				let n010 = grad3(ix,     iy + 1, iz,     fx,       fy - 1.0, fz);
+				let n110 = grad3(ix + 1, iy + 1, iz,     fx - 1.0, fy - 1.0, fz);
+				let n001 = grad3(ix,     iy,     iz + 1, fx,       fy,       fz - 1.0);
+				let n101 = grad3(ix + 1, iy,     iz + 1, fx - 1.0, fy,       fz - 1.0);
+				let n011 = grad3(ix,     iy + 1, iz + 1, fx,       fy - 1.0, fz - 1.0);
+				let n111 = grad3(ix + 1, iy + 1, iz + 1, fx - 1.0, fy - 1.0, fz - 1.0);
+
+				let nx00 = lerp_f(n000, n100, u);
+				let nx10 = lerp_f(n010, n110, u);
+				let nx01 = lerp_f(n001, n101, u);
+				let nx11 = lerp_f(n011, n111, u);
+				let nxy0 = lerp_f(nx00, nx10, v);
+				let nxy1 = lerp_f(nx01, nx11, v);
+				lerp_f(nxy0, nxy1, w).clamp(-1.0, 1.0)
+			} else {
+				const S: f32 = core::f32::consts::FRAC_1_SQRT_2;
+				const GRADS2: [[f32; 2]; 8] = [
+					[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0],
+					[S, S], [-S, S], [S, -S], [-S, -S],
+				];
+				let grad2 = |gx: i64, gy: i64, dx: f32, dy: f32| -> f32 {
+					let g = GRADS2[(hash_u64(seed, gx, gy, 0) & 7) as usize];
+					g[0] * dx + g[1] * dy
+				};
+
+				let n00 = grad2(ix,     iy,     fx,       fy);
+				let n10 = grad2(ix + 1, iy,     fx - 1.0, fy);
+				let n01 = grad2(ix,     iy + 1, fx,       fy - 1.0);
+				let n11 = grad2(ix + 1, iy + 1, fx - 1.0, fy - 1.0);
+
+				let nx0 = lerp_f(n00, n10, u);
+				let nx1 = lerp_f(n01, n11, u);
+				(lerp_f(nx0, nx1, v) * core::f32::consts::SQRT_2).clamp(-1.0, 1.0)
+			};
+
+			Ok(Value::Float(val))
+		},
+	);
+
 	// --- Surface operations ---
 	register(
 		env,
