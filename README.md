@@ -4,14 +4,17 @@
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/crab.png" alt="crab" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/protein.png" alt="protein" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/mangrove_hex_tile.png" alt="mangrove_hex_tile" /></td>
-    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/forest.png" alt="forest" /></td>
   </tr>
   <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/forest.png" alt="forest" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/snake.png" alt="snake" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/turtle.png" alt="turtle" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/train.png" alt="train" /></td>
+  </tr>
+  <tr>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/pagoda.png" alt="pagoda" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/orrery.png" alt="orrery" /></td>
   </tr>
 </table>
 

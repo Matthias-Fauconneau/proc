@@ -1,0 +1,203 @@
+// Procedural Bioluminescent Sea Nettle Jellyfish
+// Demonstrates scalloped pulsing bell with radial canals, ruffled ribbon oral
+// arms, and trailing helical spline-swept tentacles with glowing gradients.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Scalloped Bioluminescent Bell (Exumbrella + Subumbrella) ---
+fn bell_dome() -> Surface {
+    // Outer bell surface
+    outer = gridmesh(res_u: 80, res_v: 36, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        // 16 radial scallops along the margin (v near 1.0)
+        scallop = 0.065 * sin(theta * 16.0) * smoothstep(0.55, 1.0, v);
+        r_base = 2.35 * sin(v * pi * 0.52);
+        // Subtle inward contraction just above margin
+        pulse = 1.0 - 0.08 * smoothstep(0.75, 1.0, v) + 0.03 * sin(theta * 8.0) * v;
+        r = r_base * pulse + scallop * 0.7;
+
+        // Dome height centered around y = 4.6..6.1
+        y = 4.65 + 1.48 * cos(v * pi * 0.48) - 0.14 * scallop;
+
+        // Radial canals + 4-lobed clover gonad pattern near crown
+        c_raw = max_f(0.0, cos(theta * 16.0));
+        c_sq = c_raw * c_raw;
+        canal = c_sq * c_sq * c_sq * smoothstep(0.15, 0.90, v);
+        cl_raw = max_f(0.0, sin(theta * 2.0));
+        cl_sq = cl_raw * cl_raw;
+        clover = cl_sq * cl_sq * exp(-18.0 * (v - 0.30) * (v - 0.30));
+        rim_glow = smoothstep(0.78, 1.0, v);
+
+        // Soft lavender-indigo bell -> rose-magenta clover -> electric cyan rim & canals
+        base_r = lerp(0.44, 0.24, rim_glow) + clover * 0.52 + canal * 0.18;
+        base_g = lerp(0.28, 0.88, rim_glow) + clover * 0.14 + canal * 0.48;
+        base_b = lerp(0.78, 0.96, rim_glow) + clover * 0.28 + canal * 0.22;
+
+        (
+            position: v3(cos(theta) * r, y, sin(theta) * r),
+            color: rgb(clamp(base_r, 0.0, 1.0), clamp(base_g, 0.0, 1.0), clamp(base_b, 0.0, 1.0)),
+        )
+    });
+
+    // Inner subumbrella cavity for solid thickness
+    inner = gridmesh(res_u: 64, res_v: 24, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        scallop = 0.065 * sin(theta * 16.0) * smoothstep(0.55, 1.0, v);
+        r_base = 2.22 * sin(v * pi * 0.52);
+        pulse = 1.0 - 0.08 * smoothstep(0.75, 1.0, v) + 0.03 * sin(theta * 8.0) * v;
+        r = r_base * pulse + scallop * 0.7;
+        y = 4.63 + 1.24 * cos(v * pi * 0.48) - 0.14 * scallop;
+
+        glow = smoothstep(0.2, 0.8, v);
+        (
+            position: v3(cos(theta) * r, y, sin(theta) * r),
+            color: rgb(lerp(0.88, 0.32, glow), lerp(0.32, 0.78, glow), lerp(0.68, 0.96, glow)),
+        )
+    });
+
+    combine([outer, inner]) |> material(roughness: 0.14, metallic: 0.05)
+}
+
+// --- Frilled Ribbon Oral Arm ---
+fn oral_arm(angle: float, length: float, seed: int, idx: int) -> Surface {
+    ca = cos(angle);
+    sa = sin(angle);
+    sway1 = (rand(seed, 10, idx, 1) - 0.5) * 0.9;
+    sway2 = (rand(seed, 10, idx, 2) - 0.5) * 1.1;
+
+    gridmesh(res_u: 72, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        // u goes top-to-bottom (0..1), v goes across ribbon width (-0.5..+0.5)
+        w_t = v - 0.5;
+        y = 5.05 - u * length;
+
+        // Graceful drifting S-curve spine
+        r_off = 0.42 + 0.35 * sin(u * 4.5 + idx * 1.1) * smoothstep(0.0, 0.4, u);
+        ang_drift = angle + 0.35 * sin(u * 3.8 + sway1) + sway2 * 0.25 * u;
+        cx = cos(ang_drift) * r_off;
+        cz = sin(ang_drift) * r_off;
+
+        // Ruffled/frilled ribbon edges tapering to a delicate tip
+        taper = (1.0 - 0.82 * smoothstep(0.45, 1.0, u)) * smoothstep(0.0, 0.08, u);
+        width = 0.42 * taper;
+        ruffle = 0.14 * sin(u * 34.0 + w_t * 5.0 + idx * 1.7) * taper;
+        fold_y = 0.09 * cos(u * 26.0 + w_t * 4.0) * abs(w_t) * taper;
+
+        // Local tangent & radial basis
+        tx = -sin(ang_drift);
+        tz = cos(ang_drift);
+        rx = cos(ang_drift);
+        rz = sin(ang_drift);
+
+        px = cx + tx * (w_t * width) + rx * ruffle;
+        pz = cz + tz * (w_t * width) + rz * ruffle;
+        py = y + fold_y;
+
+        // Warm rose-coral core -> electric magenta -> bioluminescent cyan-white frill edges
+        edge_t = smoothstep(0.22, 0.50, abs(w_t));
+        tip_t = smoothstep(0.55, 1.0, u);
+        c_r = lerp(0.92, 0.32, clamp(edge_t * 0.7 + tip_t * 0.5, 0.0, 1.0));
+        c_g = lerp(0.32, 0.92, clamp(edge_t * 0.8 + tip_t * 0.5, 0.0, 1.0));
+        c_b = lerp(0.68, 0.98, clamp(edge_t * 0.6 + tip_t * 0.5, 0.0, 1.0));
+
+        (position: v3(px, py, pz), color: rgb(c_r, c_g, c_b))
+    })
+}
+
+// --- Trailing Helical Tentacle ---
+fn trailing_tentacle(angle: float, r_start: float, y_start: float, length: float, seed: int, idx: int) -> Surface {
+    ca = cos(angle);
+    sa = sin(angle);
+    tx = -sa;
+    tz = ca;
+
+    len_v = length * (0.78 + rand(seed, 20, idx, 1) * 0.42);
+    drift_r = (rand(seed, 20, idx, 2) - 0.35) * 0.65;
+    helix_amp = 0.18 + rand(seed, 20, idx, 3) * 0.22;
+    helix_ph = rand(seed, 20, idx, 4) * 2.0 * pi;
+
+    p0 = v3(ca * r_start, y_start, sa * r_start);
+    p1 = v3(
+        ca * (r_start + drift_r * 0.3) + tx * helix_amp * sin(helix_ph),
+        y_start - len_v * 0.32,
+        sa * (r_start + drift_r * 0.3) + tz * helix_amp * sin(helix_ph),
+    );
+    p2 = v3(
+        ca * (r_start + drift_r * 0.65) + tx * helix_amp * sin(helix_ph + 2.2),
+        y_start - len_v * 0.68,
+        sa * (r_start + drift_r * 0.65) + tz * helix_amp * sin(helix_ph + 2.2),
+    );
+    p3 = v3(
+        ca * (r_start + drift_r) + tx * helix_amp * sin(helix_ph + 4.4),
+        y_start - len_v,
+        sa * (r_start + drift_r) + tz * helix_amp * sin(helix_ph + 4.4),
+    );
+
+    curve = spline([p0, p1, p2, p3]);
+
+    gridmesh(res_u: 36, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = 0.036 * (1.0 - 0.85 * u);
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+
+        // Glowing cyan-violet-magenta gradient with subtle nematocyst beads
+        bead = 0.12 * max_f(0.0, sin(u * 42.0 + idx));
+        tip_t = smoothstep(0.35, 0.95, u);
+        (
+            position: add3(f.position, offset),
+            color: rgb(
+                lerp(0.68, 0.22, tip_t) + bead,
+                lerp(0.30, 0.96, tip_t) + bead,
+                lerp(0.92, 0.98, tip_t),
+            ),
+        )
+    })
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    bell = bell_dome();
+
+    arms = combine(range(0, 4) |>> fn(i: int) -> Surface {
+        ang = i * (pi * 0.5) + 0.35;
+        oral_arm(ang, 4.45, seed, i)
+    }) |> material(roughness: 0.18, metallic: 0.0);
+
+    tentacle_count = 24;
+    tentacles = combine(range(0, tentacle_count) |>> fn(i: int) -> Surface {
+        ang = (i / (tentacle_count * 1.0)) * 2.0 * pi;
+        scallop = 0.045 * sin(ang * 16.0);
+        trailing_tentacle(ang, 2.08 + scallop, 4.68, 4.85, seed, i)
+    }) |> material(roughness: 0.16, metallic: 0.0);
+
+    combine([bell, arms, tentacles])
+}
