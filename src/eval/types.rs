@@ -28,6 +28,7 @@ impl<'t> Type<'t> {
 	match (&exp_ty.kind, &act_ty.kind) {
 		// Direct structural kind or primitive scalar equality
 		(a, b) if a == b => Ok(()),
+		(TypeKind::Any, _) => Ok(()),
 
 		// Structural Record Check
 		(TypeKind::Record(exp_fields), TypeKind::Record(act_fields)) => {

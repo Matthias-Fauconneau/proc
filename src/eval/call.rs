@@ -205,6 +205,7 @@ impl<'t> Environment<'t> {
 			(TypeKind::Bool, Value::Bool(_)) => Ok(true),
 			(TypeKind::Spline, Value::Spline(_)) => Ok(true),
 			(TypeKind::Surface, Value::Surface(_)) => Ok(true),
+			(TypeKind::Any, _) => Ok(true),
 
 			// List checking (homogeneous validation of elements)
 			(TypeKind::List(expected_elem), Value::List(items)) => {

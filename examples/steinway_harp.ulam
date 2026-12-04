@@ -183,7 +183,7 @@ fn harp_plate() -> Surface {
 
     // 4. Front Nose/Foot Blocks & Dividers (7 nose blocks dividing 5+ tuning pin bays)
     nose_xs = [-1.18, -0.82, -0.60, -0.15, 0.36, 0.74, 1.15];
-    nose_blocks = combine(range(0, 7) |>> fn(i: int) -> Surface {
+    nose_blocks = combine(range(0, len(nose_xs)) |>> fn(i: int) -> Surface {
         nx = nose_xs[i];
         foot = box_mesh(nx - 0.042, nx + 0.042, 0.00, 0.135, 1.38, 1.52, bronze_hi);
         bolt = cyl_y(nx, 0.135, 0.145, 1.46, 0.016, 0.016, 8, bronze_dark);
@@ -238,7 +238,7 @@ fn harp_plate() -> Surface {
     // 6. Lightening Holes (Sound-hole Collars) centered inside the Bentside Flange + Tail
     hole_ts = [0.68, 0.60, 0.49, 0.39, 0.29, 0.08];
     hole_rs = [0.065, 0.072, 0.095, 0.090, 0.075, 0.090];
-    collars = combine(range(0, 6) |>> fn(i: int) -> Surface {
+    collars = combine(range(0, len(hole_ts)) |>> fn(i: int) -> Surface {
         th = hole_ts[i];
         ri = hole_rs[i];
         ro = ri + 0.038;
@@ -252,7 +252,7 @@ fn harp_plate() -> Surface {
     });
 
     // Dark recessed centers inside the lightening holes for depth contrast
-    hole_recesses = combine(range(0, 6) |>> fn(i: int) -> Surface {
+    hole_recesses = combine(range(0, len(hole_ts)) |>> fn(i: int) -> Surface {
         th = hole_ts[i];
         ri = hole_rs[i];
         cx = if i == 5 {

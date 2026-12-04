@@ -283,7 +283,7 @@ fn build_cofactor(center: Vec3) -> Surface {
         material(atom_sphere(p, 0.13, col_ring), roughness: 0.28, metallic: 0.20)
     };
 
-    ring_bonds = range(0, 8) |>> fn(i: int) -> Surface {
+    ring_bonds = range(0, len(c_pts)) |>> fn(i: int) -> Surface {
         p1 = c_pts[i];
         p2 = c_pts[(i + 1) % 8];
         material(bond_stick(p1, p2, 0.062, col_bond, col_bond), roughness: 0.34, metallic: 0.25)

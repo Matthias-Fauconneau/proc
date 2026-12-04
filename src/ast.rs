@@ -29,6 +29,7 @@ pub enum TypeKind<'t> {
 	Float,
 	Spline,
 	Surface,
+	Any,
 	//Volume,
 }
 
@@ -52,6 +53,7 @@ impl<'t> fmt::Display for TypeKind<'t> {
 			Float => write!(f, "float"),
 			Bool => write!(f, "bool"),
 			Function { .. } => write!(f, "fn"),
+			Any => write!(f, "any"),
 			List(ty) => write!(f, "[{}]", ty.inner),
 			Record(fields) => {
 				write!(f, "{{ ")?;

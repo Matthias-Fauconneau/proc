@@ -86,14 +86,14 @@ fn piano_case(y_base: float) -> Surface {
     // 3 Classic Steinway Legs (square upper block + tapered shaft + brass caster)
     leg_xs = [-1.04, 1.04, -0.45];
     leg_zs = [1.54, 1.54, -1.85];
-    legs = combine(range(0, 3) |>> fn(i: int) -> Surface {
+    legs = combine(range(0, len(leg_xs)) |>> fn(i: int) -> Surface {
         lx = leg_xs[i];
         lz = leg_zs[i];
         cap_block = box_mesh(lx - 0.10, lx + 0.10, y_bot - 0.22, y_bot, lz - 0.10, lz + 0.10, lacquer);
         shaft = cyl_y(lx, 0.10, y_bot - 0.22, lz, 0.052, 0.088, 12, lacquer);
         combine([cap_block, shaft])
     });
-    casters = combine(range(0, 3) |>> fn(i: int) -> Surface {
+    casters = combine(range(0, len(leg_xs)) |>> fn(i: int) -> Surface {
         lx = leg_xs[i];
         lz = leg_zs[i];
         cup = cyl_y(lx, 0.05, 0.11, lz, 0.058, 0.054, 12, brass);

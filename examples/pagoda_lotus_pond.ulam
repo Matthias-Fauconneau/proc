@@ -132,7 +132,7 @@ fn stepping_stone_path(seed: int) -> Surface {
         v3(-1.45, 0.0, 7.30),
         v3(-1.10, 0.0, 8.55),
     ];
-    stones = range(0, 6) |>> fn(i: int) -> Surface {
+    stones = range(0, len(positions)) |>> fn(i: int) -> Surface {
         rad = 0.46 + 0.08 * rand(seed, 50, i, 0);
         h = 0.09 + 0.02 * rand(seed, 50, i, 1);
         stone = stepping_stone(seed + i * 13, rad, h);
@@ -210,7 +210,7 @@ fn pond_lotuses(seed: int) -> Surface {
         (x: -1.6, z: -6.6, r: 0.70, yaw: 4.4),
     ];
 
-    pads = range(0, 15) |>> fn(i: int) -> Surface {
+    pads = range(0, len(pad_specs)) |>> fn(i: int) -> Surface {
         spec = pad_specs[i];
         place(model: base_pad, on: yaw_frame(v3(spec.x, 0.02, spec.z), spec.yaw, spec.r))
     };
@@ -227,7 +227,7 @@ fn pond_lotuses(seed: int) -> Surface {
         (x: -5.6, z: -2.1, s: 0.17, yaw: 0.4, open: false),
     ];
 
-    blossoms = range(0, 8) |>> fn(i: int) -> Surface {
+    blossoms = range(0, len(blossom_specs)) |>> fn(i: int) -> Surface {
         spec = blossom_specs[i];
         model = if spec.open { open_lotus } else { half_lotus };
         place(model: model, on: yaw_frame(v3(spec.x, 0.0, spec.z), spec.yaw, spec.s))
@@ -278,7 +278,7 @@ fn shore_rocks(seed: int) -> Surface {
         (x: -5.4, y: 0.28, z: -7.6, rx: 1.00, ry: 0.60, rz: 0.82, yaw: 3.0),
         (x:  2.8, y: 0.25, z: -8.4, rx: 1.25, ry: 0.70, rz: 0.92, yaw: 1.2),
     ];
-    rocks = range(0, 9) |>> fn(i: int) -> Surface {
+    rocks = range(0, len(rock_specs)) |>> fn(i: int) -> Surface {
         s = rock_specs[i];
         boulder = garden_boulder(seed + i * 29, s.rx, s.ry, s.rz);
         place(model: boulder, on: yaw_frame(v3(s.x, s.y, s.z), s.yaw, 1.0))

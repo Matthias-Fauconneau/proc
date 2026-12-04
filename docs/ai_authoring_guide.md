@@ -42,7 +42,7 @@ Follow the exact language specification:
 - Builtins:
   - Math: `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan2(y, x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `ln(x)`, `floor(x)`, `ceil(x)`, `round(x)`, `fract(x)`, `int(x)`
   - PRNG & Noise: `rand(seed, x, y, z)` -> `float` in `[0.0, 1.0)`; `noise(seed, x, y, z?)` -> `float` in `[-1.0, 1.0]`; `worley(seed, x, y, z?)` -> `(d1, d2, edge, hash, id)`
-  - Collections: `range(start, stop)` -> `[int]`
+  - Collections: `range(start, stop)` -> `[int]`, `len(list)` -> `int`
   - Geometry: `gridmesh(res_u, res_v, eval_point, tex_res?)`, `combine(surfaces)`, `material(surface, roughness?, metallic?)`, `spline(points)`, `eval_frame(spline, t)`, `place(model, on)`
   - Note: `gridmesh` invokes `eval_point` with named arguments `u` and `v`, so its parameters MUST be named `u` and `v`.
 
@@ -188,6 +188,7 @@ All procedural randomness is pure and reproducible across runs and platforms. Va
 | Function | Signature | Description |
 | --- | --- | --- |
 | `range` | `range(start: int, stop: int) -> [int]` | Returns integers `[start, start + 1, ..., stop - 1]` |
+| `len` | `len(list: [any]) -> int` | Returns the number of elements in `list` |
 
 ### Geometry & Surfaces
 

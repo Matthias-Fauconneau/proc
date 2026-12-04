@@ -307,4 +307,18 @@ pub fn register_core_builtins<'t>(ref mut env: &mut Environment<'t>) {
 		Vec::<usize>::expected_type(),
 		|_, [start, end]: [&EvaluatedArg<'t>; _]| Ok(Value::List((start.as_int()?..end.as_int()?).map(Value::Integer).collect())),
 	);
+	register(
+		env,
+		"len",
+		vec![Parameter {
+			name: nospan("list"),
+			ty: nospan(Type::anonymous(TypeKind::List(Box::new(nospan(Type::anonymous(TypeKind::Any)))))),
+			default: None,
+		}],
+		i64::expected_type(),
+		|_, [arg]: [&EvaluatedArg<'t>; _]| match &*arg.value {
+			Value::List(items) => Ok(Value::Integer(items.len() as i64)),
+			other => unreachable!("Expected List for len(), got {:?}", other),
+		},
+	);
 }
