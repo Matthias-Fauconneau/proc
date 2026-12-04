@@ -149,6 +149,14 @@ cargo run --release -- -o output.glb lib.ulam scene.ulam
 
 If `output.glb` (or `-o` / `--output`) is omitted, the compiler outputs `<last-input>.glb` next to the last input file.
 
+Additional `--<param> <value>` or `--<param>=<value>` options are passed to matching `main` parameters (`int`, `float`, or `bool`; valueless `--<flag>` sets a `bool` parameter to `true`, while omitted parameters use their script default or are required if they have none):
+
+```fish
+cargo run --release -- scene.ulam --seed 123 --scale=1.5 --hollow
+```
+
+If `main` declares `seed: int` without a default value and `--seed` is omitted, the CLI passes `seed: 47`.
+
 ## AI-Assisted Authoring
 
 `ulam` is designed from the ground up to integrate cleanly into automated generation and Vision-Language Model (VLM) critique loops.

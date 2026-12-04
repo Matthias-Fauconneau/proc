@@ -211,18 +211,20 @@ A script's entry point is `main` returning a `Surface`. Both forms are valid:
       ...
   }
   ```
-  The CLI invokes `main(seed: 42)`.
+  The CLI passes `seed: 47` by default if `main` declares `seed: int` without a default value, and forwards any matching `--<param>` CLI options.
 
 ### CLI Usage
 
-Pass one or more `.ulam` module files followed by an optional `.glb` output path (or specify `-o <output.glb>` / `--output <output.glb>`):
+Pass one or more `.ulam` module files followed by an optional `.glb` output path (or specify `-o <output.glb>` / `--output <output.glb>`), plus any `--<param>[=<value>]` overrides for `main`:
 
 ```fish
-cargo run --release -- <input.ulam>... [output.glb]
-cargo run --release -- -o <output.glb> <input.ulam>...
+cargo run --release -- <input.ulam>... [output.glb] [--<param>[=<value>]]...
+cargo run --release -- -o <output.glb> <input.ulam>... [--<param>[=<value>]]...
 ```
 
 Multiple input modules are concatenated in order before parsing, while diagnostics still report each original file name and line/column numbers. If no output path is specified, the compiler writes to `<last-input>.glb` alongside the last input file.
+
+Matching `main` parameters of type `int`, `float`, or `bool` can be set via `--<name> <value>` or `--<name>=<value>`. Valueless `--<name>` sets a `bool` parameter to `true`; omitted `bool` (and other) parameters have no CLI default and either use their script default (e.g. `hollow: bool = false`) or are required.
 
 ### GLB Output Conventions
 

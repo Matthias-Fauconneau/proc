@@ -475,9 +475,9 @@ mod tests {
 	fn test_main_args_matching_and_defaults() {
 		let src = "fn main(seed: int, scale: float = 1.0, hollow: bool = false) -> float = (if hollow { -1.0 } else { 1.0 }) * seed * scale";
 
-		// Default seed (42), default scale (1.0), default hollow (false)
+		// Default seed (47), default scale (1.0), default hollow (false)
 		eval_script_with_cli(src, &["ulam", "test.ulam"], |val| match val {
-			Value::Float(v) => assert!((v - 42.0).abs() < 1e-6),
+			Value::Float(v) => assert!((v - 47.0).abs() < 1e-6),
 			other => panic!("Expected Float, got {:?}", other),
 		})
 		.unwrap();
