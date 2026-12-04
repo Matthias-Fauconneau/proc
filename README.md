@@ -15,6 +15,10 @@
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/pagoda.png" alt="pagoda" /></td>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/orrery.png" alt="orrery" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/jellyfish.png" alt="jellyfish" /></td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/beetle.png" alt="beetle" /></td>
   </tr>
 </table>
 

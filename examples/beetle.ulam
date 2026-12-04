@@ -1,0 +1,262 @@
+// Procedural Iridescent Stag Beetle on a Mossy Bark Twig
+// Demonstrates iridescent metallic carapace, sculpted elytra suture,
+// serrated antler mandibles, 6 jointed legs gripping a Worley-bark twig.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// Iridescent emerald -> teal -> royal-violet carapace shader
+fn irid_color(nx: float, ny: float, u_bias: float) -> Color {
+    // Shift hue by surface normal / curvature
+    t = clamp(0.45 + 0.35 * ny + 0.25 * abs(nx) + u_bias, 0.0, 1.0);
+    // Emerald green -> cyan-teal -> indigo-violet
+    r = lerp(0.06, 0.28, smoothstep(0.55, 1.0, t));
+    g = lerp(0.52, 0.16, smoothstep(0.45, 0.95, t)) + 0.14 * smoothstep(0.15, 0.55, t);
+    b = lerp(0.24, 0.58, smoothstep(0.25, 0.85, t));
+    rgb(r, g, b)
+}
+
+// --- Mossy Bark Twig ---
+fn mossy_twig(seed: int) -> Surface {
+    gridmesh(res_u: 64, res_v: 32, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-4.2, 4.2, u);
+        theta = v * 2.0 * pi;
+        ct = cos(theta);
+        st = sin(theta);
+
+        // Gentle organic curve
+        cx = 0.18 * sin(z * 0.42);
+        cy = -0.10 * sin(z * 0.35);
+        r_base = 0.68 * (1.0 - 0.08 * u) + 0.04 * sin(z * 1.3);
+
+        // Longitudinal bark fissures via Worley
+        cell = worley(seed + 31, ct * 2.5, st * 2.5, z * 0.9);
+        bark = 0.045 * (1.0 - cell.edge) + 0.025 * sin(theta * 14.0 + z * 1.8);
+        r = r_base + bark;
+
+        px = cx + ct * r;
+        py = cy + st * r;
+
+        // End taper so twig doesn't look cut off
+        end_t = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.94, u);
+        px_f = lerp(cx, px, end_t);
+        py_f = lerp(cy, py, end_t);
+
+        // Warm brown bark with mossy green patches on top/sides
+        moss = smoothstep(0.15, 0.65, st) * smoothstep(0.35, 0.72, sin(z * 1.7 + ct * 2.1) * 0.5 + 0.5);
+        col_r = lerp(0.28 + 0.06 * cell.edge, 0.20, moss);
+        col_g = lerp(0.20 + 0.04 * cell.edge, 0.38, moss);
+        col_b = lerp(0.13 + 0.02 * cell.edge, 0.14, moss);
+
+        (position: v3(px_f, py_f, z), color: rgb(col_r, col_g, col_b))
+    }) |> material(roughness: 0.88, metallic: 0.0)
+}
+
+// --- Swept Tapered Tube ---
+fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, col_fn: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = lerp(r0, r1, u);
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+        (position: add3(f.position, offset), color: col_fn)
+    })
+}
+
+// --- Abdomen / Elytra (Split Wing Covers) ---
+fn elytra() -> Surface {
+    gridmesh(res_u: 44, res_v: 40, eval_point: fn(u: float, v: float) -> Vertex {
+        // u: posterior (-2.25) to anterior (-0.05)
+        z = lerp(-2.25, -0.05, u);
+        theta = v * 2.0 * pi;
+        ct = cos(theta);
+        st = sin(theta);
+
+        // Rounded beetle abdomen profile
+        prof = sqrt(max_f(0.0, 1.0 - (1.0 - u) * (1.0 - u) * 0.92)) * (1.0 - 0.12 * smoothstep(0.75, 1.0, u));
+        rx = 0.84 * prof;
+        ry = 0.56 * prof;
+
+        // Dorsal flattening on belly (st < 0)
+        y_scale = if st < 0.0 { 0.42 } else { 1.0 };
+
+        // Central elytral suture groove at top (ct ~ 0, st > 0) + subtle wing striae
+        suture = if st > 0.2 { -0.045 * exp(-180.0 * ct * ct) } else { 0.0 };
+        striae = if st > 0.1 { 0.012 * sin(ct * 22.0) * smoothstep(0.15, 0.85, u) } else { 0.0 };
+
+        px = ct * rx;
+        py = 1.08 + st * ry * y_scale + suture + striae;
+
+        c = irid_color(ct, st, 0.15 * sin(u * pi) - abs(suture) * 3.0);
+        (position: v3(px, py, z), color: c)
+    })
+}
+
+// --- Pronotum (Thorax Shield) ---
+fn pronotum() -> Surface {
+    gridmesh(res_u: 28, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-0.12, 0.78, u);
+        theta = v * 2.0 * pi;
+        ct = cos(theta);
+        st = sin(theta);
+
+        // Widest at mid-thorax, slightly tapered front & back
+        swell = 1.0 - 0.22 * (u - 0.45) * (u - 0.45) * 4.0;
+        rx = 0.76 * swell;
+        ry = 0.46 * swell;
+        y_scale = if st < 0.0 { 0.45 } else { 1.0 };
+
+        // Subtle flared lateral rim
+        rim = 0.05 * exp(-25.0 * st * st) * smoothstep(0.1, 0.8, u);
+
+        px = ct * (rx + rim);
+        py = 1.08 + st * ry * y_scale;
+
+        c = irid_color(ct, st, 0.08 * u);
+        (position: v3(px, py, z), color: c)
+    })
+}
+
+// --- Head Capsule & Compound Eyes ---
+fn head_capsule() -> Surface {
+    head = gridmesh(res_u: 24, res_v: 28, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(0.72, 1.38, u);
+        theta = v * 2.0 * pi;
+        ct = cos(theta);
+        st = sin(theta);
+
+        front_u = max_f(0.0, (u - 0.65) / 0.35);
+        taper = sqrt(max_f(0.0, 1.0 - front_u * front_u)) * (1.0 - 0.18 * u);
+        rx = 0.56 * taper;
+        ry = 0.36 * taper;
+        y_scale = if st < 0.0 { 0.5 } else { 1.0 };
+
+        // Subtle cephalic ridge
+        ridge = 0.025 * exp(-30.0 * (u - 0.55) * (u - 0.55)) * smoothstep(0.2, 0.8, st);
+        px = ct * rx;
+        py = 1.06 + st * ry * y_scale + ridge;
+        (position: v3(px, py, z), color: irid_color(ct, st, -0.05))
+    });
+
+    eye_col = rgb(0.03, 0.03, 0.04);
+    eye_l = gridmesh(res_u: 14, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        p = v * pi;
+        r = 0.11;
+        (position: v3(-0.50 + r * sin(p) * cos(a), 1.08 + r * cos(p), 1.02 + r * sin(p) * sin(a)), color: eye_col)
+    }) |> material(roughness: 0.06, metallic: 0.1);
+    eye_r = gridmesh(res_u: 14, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        p = v * pi;
+        r = 0.11;
+        (position: v3(0.50 + r * sin(p) * cos(a), 1.08 + r * cos(p), 1.02 + r * sin(p) * sin(a)), color: eye_col)
+    }) |> material(roughness: 0.06, metallic: 0.1);
+
+    combine([head, eye_l, eye_r])
+}
+
+// --- Antler Mandible with Inner Teeth ---
+fn mandible(side: float) -> Surface {
+    mand_col = rgb(0.32, 0.08, 0.10);
+    curve = spline([
+        v3(side * 0.24, 1.04, 1.30),
+        v3(side * 0.48, 1.12, 1.85),
+        v3(side * 0.42, 1.24, 2.45),
+        v3(side * 0.14, 1.38, 2.88),
+    ]);
+    main_horn = gridmesh(res_u: 32, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = 0.095 * (1.0 - 0.72 * u);
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r * 0.75),
+        );
+        col = rgb(lerp(0.16, 0.48, u), lerp(0.06, 0.12, u), lerp(0.12, 0.10, u));
+        (position: add3(f.position, offset), color: col)
+    });
+
+    // Two inner serrated teeth
+    t1 = swept_taper(spline([v3(side * 0.44, 1.15, 1.98), v3(side * 0.20, 1.17, 2.05)]), 0.045, 0.008, 10, mand_col);
+    t2 = swept_taper(spline([v3(side * 0.36, 1.26, 2.45), v3(side * 0.14, 1.28, 2.52)]), 0.038, 0.008, 10, mand_col);
+
+    combine([main_horn, t1, t2])
+}
+
+// --- Jointed Insect Leg ---
+fn beetle_leg(side: float, root_z: float, knee_x: float, knee_z: float, foot_z: float) -> Surface {
+    leg_col = rgb(0.10, 0.18, 0.16);
+    root = v3(side * 0.56, 0.88, root_z);
+    knee = v3(side * knee_x, 1.12, knee_z);
+    ankle = v3(side * (knee_x * 0.82), 0.58, foot_z);
+    foot = v3(side * 0.68, 0.24, foot_z + 0.08);
+
+    femur = swept_taper(spline([root, lerp_v3(root, knee, 0.5), knee]), 0.078, 0.055, 14, leg_col);
+    tibia = swept_taper(spline([knee, ankle, foot]), 0.052, 0.022, 16, leg_col);
+    combine([femur, tibia])
+}
+
+fn lerp_v3(a: Vec3, b: Vec3, t: float) -> Vec3 = v3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t));
+
+// --- Elbowed Antenna ---
+fn antenna(side: float) -> Surface {
+    ant_col = rgb(0.12, 0.10, 0.14);
+    c = spline([
+        v3(side * 0.42, 1.02, 1.26),
+        v3(side * 0.82, 1.06, 1.48),
+        v3(side * 0.96, 1.00, 1.82),
+    ]);
+    swept_taper(c, 0.024, 0.015, 16, ant_col)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    twig = mossy_twig(seed);
+
+    body = combine([elytra(), pronotum(), head_capsule()])
+        |> material(roughness: 0.16, metallic: 0.72);
+
+    mandibles = combine([mandible(-1.0), mandible(1.0)])
+        |> material(roughness: 0.22, metallic: 0.45);
+
+    legs = combine([
+        beetle_leg(-1.0,  0.52, 1.18,  0.88,  1.05),
+        beetle_leg( 1.0,  0.52, 1.18,  0.88,  1.05),
+        beetle_leg(-1.0, -0.22, 1.32, -0.20, -0.22),
+        beetle_leg( 1.0, -0.22, 1.32, -0.20, -0.22),
+        beetle_leg(-1.0, -1.05, 1.26, -1.45, -1.72),
+        beetle_leg( 1.0, -1.05, 1.26, -1.45, -1.72),
+        antenna(-1.0),
+        antenna( 1.0),
+    ]) |> material(roughness: 0.26, metallic: 0.40);
+
+    combine([twig, body, mandibles, legs])
+}
