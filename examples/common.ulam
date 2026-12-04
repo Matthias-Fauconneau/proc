@@ -1,9 +1,15 @@
 // Shared Types, Math, Vector, Color, Transform, and Mesh Primitives for Examples
-// Usage: cargo run --release -- examples/common.ulam examples/<example>.ulam
+// Usage: #!/usr/bin/env -S ulam common.ulam <example>.ulam
 
+// --- Types & Constants ---
+
+/// 3D Cartesian vector or point.
 type Vec3   = (x: float, y: float, z: float);
+/// Linear RGB color with channels typically in [0.0, 1.0].
 type Color  = (r: float, g: float, b: float);
+/// Mesh vertex expected by `gridmesh` generators.
 type Vertex = (position: Vec3, color: Color);
+/// Orthonormal coordinate frame with per-axis scale, as returned by `eval_frame` and consumed by `place`.
 type Frame  = (
     position: Vec3,
     tangent: Vec3,
@@ -12,56 +18,82 @@ type Frame  = (
     scale: Vec3,
 );
 
+/// Archimedes' constant (pi).
 let pi: float = 3.14159265359;
 
 // --- Scalar Math Helpers ---
+
+/// Clamps `x` to the inclusive range `[lo, hi]`.
 fn clamp(x: float, lo: float, hi: float) -> float {
     if x < lo { lo } else if x > hi { hi } else { x }
 }
 
+/// Returns the smaller of `a` and `b`.
 fn min_f(a: float, b: float) -> float = if a < b { a } else { b };
+
+/// Returns the larger of `a` and `b`.
 fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+/// Linearly interpolates between `a` (at `t = 0`) and `b` (at `t = 1`).
 fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
 
+/// Smooth Hermite interpolation between `0.0` and `1.0` for `x` across `[edge0, edge1]`.
 fn smoothstep(edge0: float, edge1: float, x: float) -> float {
     t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Gaussian-like bell curve centered at `center` with characteristic half-width `width`.
 fn bump(x: float, center: float, width: float) -> float {
     d = (x - center) / width;
     exp(-d * d)
 }
 
 // --- Vector & Color Helpers ---
+
+/// Constructs a `Vec3` from `(x, y, z)`.
 fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+/// Constructs a `Color` from `(r, g, b)`.
 fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
 
+/// Vector addition `a + b`.
 fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+/// Vector subtraction `a - b`.
 fn sub3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x - b.x, y: a.y - b.y, z: a.z - b.z);
+
+/// Scales vector `v` by scalar `s`.
 fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+/// Dot product `a · b`.
 fn dot3(a: Vec3, b: Vec3) -> float = a.x * b.x + a.y * b.y + a.z * b.z;
 
+/// Cross product `a × b`.
 fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
     x: a.y * b.z - a.z * b.y,
     y: a.z * b.x - a.x * b.z,
     z: a.x * b.y - a.y * b.x,
 );
 
+/// Euclidean length `|v|`.
 fn len3(v: Vec3) -> float = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 
+/// Unit vector in the direction of `v` (returns `v` unchanged if `|v| <= 1e-6`).
 fn norm3(v: Vec3) -> Vec3 {
     len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
     scale3(v, inv)
 }
 
+/// Component-wise linear interpolation between `a` and `b` by `t`.
 fn lerp3(a: Vec3, b: Vec3, t: float) -> Vec3 = (
     x: lerp(a.x, b.x, t),
     y: lerp(a.y, b.y, t),
     z: lerp(a.z, b.z, t),
 );
 
+/// Channel-wise linear interpolation between colors `a` and `b` by `t`.
 fn lerp_color(a: Color, b: Color, t: float) -> Color = (
     r: lerp(a.r, b.r, t),
     g: lerp(a.g, b.g, t),
@@ -69,6 +101,8 @@ fn lerp_color(a: Color, b: Color, t: float) -> Color = (
 );
 
 // --- Frame & Surface Transform Helpers ---
+
+/// Rotates `f.normal` and `f.binormal` around `f.tangent` by `angle` radians.
 fn twist_frame(f: Frame, angle: float) -> Frame {
     c = cos(angle);
     s = sin(angle);
@@ -83,6 +117,7 @@ fn twist_frame(f: Frame, angle: float) -> Frame {
     )
 }
 
+/// Rotates surface `s` around the X axis by `angle` radians.
 fn rotate_x(s: Surface, angle: float) -> Surface {
     c = cos(angle);
     sn = sin(angle);
@@ -97,6 +132,7 @@ fn rotate_x(s: Surface, angle: float) -> Surface {
     ))
 }
 
+/// Rotates surface `s` around the Y axis by `angle` radians.
 fn rotate_y(s: Surface, angle: float) -> Surface {
     c = cos(angle);
     sn = sin(angle);
@@ -111,6 +147,7 @@ fn rotate_y(s: Surface, angle: float) -> Surface {
     ))
 }
 
+/// Rotates surface `s` around the Z axis by `angle` radians.
 fn rotate_z(s: Surface, angle: float) -> Surface {
     c = cos(angle);
     sn = sin(angle);
@@ -126,6 +163,8 @@ fn rotate_z(s: Surface, angle: float) -> Surface {
 }
 
 // --- Mesh Primitives ---
+
+/// Bilinear quad surface from four corner points `p0`, `p1`, `p2`, `p3`.
 fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, color: Color) -> Surface {
     gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
         x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
@@ -135,6 +174,7 @@ fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, color: Color) -> Surface {
     })
 }
 
+/// Axis-aligned closed box spanning `[x0, x1] × [y0, y1] × [z0, z1]`.
 fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, color: Color) -> Surface {
     c000 = v3(x0, y0, z0);
     c100 = v3(x1, y0, z0);
@@ -154,6 +194,8 @@ fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, co
     ])
 }
 
+/// Tapered, capped cylinder from `p0` (radius `r0`) to `p1` (radius `r1`)
+/// in the radial plane spanned by `u_axis` and `v_axis` with `res_u` radial segments.
 fn cyl(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     ring_pt = fn(center: Vec3, a: float, r: float) -> Vec3 {
         add3(center, add3(scale3(u_axis, cos(a) * r), scale3(v_axis, sin(a) * r)))
@@ -171,14 +213,17 @@ fn cyl(p0: Vec3, p1: Vec3, u_axis: Vec3, v_axis: Vec3, r0: float, r1: float, res
     combine([body, cap(p0, r0), cap(p1, r1)])
 }
 
+/// X-axis-aligned tapered, capped cylinder from `x0` to `x1` centered at `(cy, cz)`.
 fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     cyl(v3(x0, cy, cz), v3(x1, cy, cz), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, color)
 }
 
+/// Y-axis-aligned tapered, capped cylinder from `y0` to `y1` centered at `(cx, cz)`.
 fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     cyl(v3(cx, y0, cz), v3(cx, y1, cz), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), r0, r1, res_u, color)
 }
 
+/// Z-axis-aligned tapered, capped cylinder from `z0` to `z1` centered at `(cx, cy)`.
 fn cyl_z(cx: float, cy: float, z0: float, z1: float, r0: float, r1: float, res_u: int, color: Color) -> Surface {
     cyl(v3(cx, cy, z0), v3(cx, cy, z1), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), r0, r1, res_u, color)
 }
