@@ -1,0 +1,439 @@
+// Procedural European Beech (Fagus sylvatica)
+// Features:
+// - Smooth silvery-grey bark with subtle horizontal lenticels and mossy base
+// - Muscular fluted trunk flare and sinuous spreading surface roots ("elephant feet")
+// - Vase-to-dome crown of steeply ascending boughs and zig-zagging outer twigs
+// - Distichous (flat, alternate) horizontal sprays of pleated, wavy-margined beech leaves
+// - Scattered copper-russet fallen beech leaves around the root flare
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+type Frame  = (
+    position: Vec3,
+    tangent: Vec3,
+    normal: Vec3,
+    binormal: Vec3,
+    scale: Vec3,
+);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn norm3(v: Vec3) -> Vec3 {
+    len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    inv = if len > 0.000001 { 1.0 / len } else { 1.0 };
+    scale3(v, inv)
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 = (
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+);
+
+fn twist_frame(f: Frame, angle: float) -> Frame {
+    c = cos(angle);
+    s = sin(angle);
+    new_n = add3(scale3(f.normal, c), scale3(f.binormal, s));
+    new_b = norm3(cross3(f.tangent, new_n));
+    (
+        position: f.position,
+        tangent: f.tangent,
+        normal: new_n,
+        binormal: new_b,
+        scale: f.scale,
+    )
+}
+
+fn rotate_x(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: c, z: sn);
+    n = (x: 1.0, y: 0.0, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_y(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    t = (x: 0.0, y: 1.0, z: 0.0);
+    n = (x: c, y: 0.0, z: -sn);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+fn rotate_z(s: Surface, angle: float) -> Surface {
+    c = cos(angle);
+    sn = sin(angle);
+    n = (x: c, y: sn, z: 0.0);
+    t = (x: -sn, y: c, z: 0.0);
+    place(model: s, on: (
+        position: (x: 0.0, y: 0.0, z: 0.0),
+        tangent: t,
+        normal: n,
+        binormal: cross3(t, n),
+        scale: (x: 1.0, y: 1.0, z: 1.0),
+    ))
+}
+
+// --- Smooth Silvery-Grey Beech Bark ---
+fn beech_bark_tube(
+    curve: Spline,
+    r0: float,
+    r1: float,
+    res_u: int,
+    res_v: int,
+    flute_amp: float,
+    moss_base: float
+) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+
+        // Muscular root fluting near base (u -> 0)
+        base_t = 1.0 - smoothstep(0.0, 0.38, u);
+        flute = 1.0 + flute_amp * base_t * base_t * (0.55 + 0.45 * cos(theta * 6.0 + u * 2.5));
+        flare = 1.0 + 0.16 * (1.0 - u) * (1.0 - u);
+        radius = lerp(r0, r1, u) * flare * flute;
+
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+
+        // Smooth silvery-grey bark with subtle horizontal lenticel bands
+        lenticel = 0.025 * sin(u * 42.0 + cos(theta * 2.0) * 0.6);
+        // Subtle mossy/earthy tint at the very base
+        moss = moss_base * (1.0 - smoothstep(0.0, 0.22, u)) * (0.6 + 0.4 * sin(theta * 3.0 + 1.1));
+
+        base_r = lerp(0.36, 0.46, u) + lenticel;
+        base_g = lerp(0.37, 0.46, u) + lenticel;
+        base_b = lerp(0.35, 0.43, u) + lenticel * 0.8;
+
+        (
+            position: add3(f.position, offset),
+            color: (
+                r: lerp(base_r, 0.16, moss),
+                g: lerp(base_g, 0.24, moss),
+                b: lerp(base_b, 0.09, moss),
+            ),
+        )
+    }) |> material(roughness: 0.78, metallic: 0.0)
+}
+
+// --- Pleated, Wavy-Margined Beech Leaf (Fagus sylvatica) ---
+// tint = 0.0 (deep woodland green) .. 1.0 (sunlit chartreuse-emerald)
+fn beech_leaf(length: float, half_width: float, tint: float, copper: float) -> Surface {
+    gridmesh(res_u: 14, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        s = (v - 0.5) * 2.0; // -1..1 across width
+        abs_s = abs(s);
+
+        // Oval-elliptic outline with cuneate base and acuminate tip
+        outline = sin(u * pi) * (0.82 + 0.30 * u) * (1.0 - 0.12 * u * u);
+        // Characteristic wavy margin
+        margin_wave = 1.0 + 0.045 * sin(u * 7.0 * pi) * abs_s;
+        x = s * half_width * outline * margin_wave;
+        y = u * length;
+
+        // Parallel lateral veins running at ~45 deg from midrib
+        vein_phase = (u * 7.0 - abs_s * 1.35) * pi;
+        pleat = cos(vein_phase) * 0.008 * length * sin(u * pi) * (1.0 - 0.3 * abs_s);
+        rib = (1.0 - u) * exp(-24.0 * s * s);
+        cup = (s * s) * 0.06 * outline;
+        wave_z = 0.014 * length * sin(u * 7.0 * pi) * (abs_s * abs_s);
+        arch = -0.09 * u * u * length;
+        z = arch + rib * 0.015 * length + cup + pleat + wave_z;
+
+        // Fresh beech green (linear RGB), or copper-russet for fallen leaves
+        vein_hi = max_0(cos(vein_phase)) * 0.04;
+        g_r = lerp(0.06, 0.15, tint) + rib * 0.06 + u * 0.03 + vein_hi;
+        g_g = lerp(0.24, 0.42, tint) + rib * 0.07 + (1.0 - abs_s) * 0.04 + vein_hi * 1.4;
+        g_b = lerp(0.03, 0.06, tint) + rib * 0.02;
+
+        c_r = 0.34 + 0.08 * u + rib * 0.05;
+        c_g = 0.14 + 0.05 * (1.0 - abs_s);
+        c_b = 0.04 + 0.02 * u;
+
+        (
+            position: (x: x, y: y, z: z),
+            color: (
+                r: lerp(g_r, c_r, copper),
+                g: lerp(g_g, c_g, copper),
+                b: lerp(g_b, c_b, copper),
+            ),
+        )
+    }) |> material(roughness: 0.56, metallic: 0.0)
+}
+
+fn max_0(x: float) -> float = if x > 0.0 { x } else { 0.0 };
+
+// --- Flat Distichous (Alternate) Beech Leaf Spray ---
+fn leaf_spray(leaf_inner: Surface, leaf_outer: Surface, seed: int, depth: int, id: int) -> Surface {
+    twig_len = 0.46;
+    twig_curve = spline([
+        (x: 0.0, y: 0.0, z: 0.0),
+        (x: 0.02, y: twig_len * 0.5, z: -0.02),
+        (x: -0.01, y: twig_len, z: -0.05),
+    ]);
+    twig = beech_bark_tube(curve: twig_curve, r0: 0.010, r1: 0.004, res_u: 6, res_v: 6, flute_amp: 0.0, moss_base: 0.0);
+
+    // 8 alternate leaves fanning left and right in a flattened horizontal plane
+    leaves = range(0, 8) |>> fn(i: int) -> Surface {
+        t = 0.14 + (i / 7.0) * 0.82;
+        side = if (i % 2) == 0 { 1.0 } else { -1.0 };
+        f = eval_frame(twig_curve, t);
+
+        yaw = side * (0.76 + (rand(seed, depth * 17 + i, id, 1) - 0.5) * 0.22);
+        pitch = 0.12 + (rand(seed, depth * 17 + i, id, 2) - 0.5) * 0.18;
+        roll = side * (0.18 + (rand(seed, depth * 17 + i, id, 3) - 0.5) * 0.15);
+        scl = (0.76 + 0.30 * sin(t * pi * 0.85)) * (0.9 + rand(seed, depth * 17 + i, id, 4) * 0.22);
+
+        lf = (
+            position: f.position,
+            tangent: f.tangent,
+            normal: f.normal,
+            binormal: f.binormal,
+            scale: (x: scl, y: scl, z: scl),
+        );
+        chosen_leaf = if t > 0.52 { leaf_outer } else { leaf_inner };
+        chosen_leaf
+            |> rotate_x(pitch)
+            |> rotate_y(roll)
+            |> rotate_z(yaw)
+            |> place(on: lf)
+    };
+
+    // Terminal leaf at tip
+    tip = eval_frame(twig_curve, 0.99);
+    tip_leaf = leaf_outer
+        |> rotate_x(0.08)
+        |> place(on: tip);
+
+    combine([twig, combine(leaves), tip_leaf])
+}
+
+// --- Recursive Spreading Beech Crown Branching ---
+fn build_branch(
+    seed: int,
+    depth: int,
+    id: int,
+    length: float,
+    r0: float,
+    r1: float,
+    leaf_inner: Surface,
+    leaf_outer: Surface
+) -> Surface {
+    if depth <= 0 {
+        // Terminal horizontal fan of 2-3 sprays
+        s0 = leaf_spray(leaf_inner, leaf_outer, seed, depth, id * 3);
+        s1 = leaf_spray(leaf_inner, leaf_outer, seed, depth, id * 3 + 1)
+            |> rotate_z(0.65)
+            |> rotate_x(0.18);
+        s2 = leaf_spray(leaf_inner, leaf_outer, seed, depth, id * 3 + 2)
+            |> rotate_z(-0.65)
+            |> rotate_x(0.18);
+        combine([s0, s1, s2])
+    } else {
+        // Gentle organic arch + slight zig-zag on outer twigs
+        zig = if depth == 1 { 0.18 } else { 0.34 };
+        bx = (rand(seed, depth, id, 10) - 0.5) * length * zig;
+        bz = (rand(seed, depth, id, 11) - 0.5) * length * zig;
+        arch = (0.08 + rand(seed, depth, id, 12) * 0.14) * length;
+
+        c = spline([
+            (x: 0.0, y: 0.0, z: 0.0),
+            (x: bx * 0.35 + arch * 0.4, y: length * 0.35, z: bz * 0.35),
+            (x: bx * 0.75 - arch * 0.2, y: length * 0.72, z: bz * 0.75),
+            (x: bx, y: length, z: bz),
+        ]);
+
+        v_res = if depth >= 3 { 12 } else if depth == 2 { 9 } else { 7 };
+        wood = beech_bark_tube(
+            curve: c,
+            r0: r0,
+            r1: r1,
+            res_u: 10,
+            res_v: v_res,
+            flute_amp: 0.0,
+            moss_base: 0.0,
+        );
+
+        apex = eval_frame(c, 0.96);
+        forks = if depth >= 3 { 3 } else { 2 };
+        c_r0 = r1 * (if forks == 3 { 0.64 } else { 0.72 });
+        c_r1 = c_r0 * 0.52;
+        c_len = length * (if depth >= 3 { 0.72 } else { 0.68 });
+
+        children = range(0, forks) |>> fn(k: int) -> Surface {
+            az = k * (2.0 * pi / forks) + (rand(seed, depth, id * 5 + k, 13) - 0.5) * 0.50;
+            pitch = (0.58 + (rand(seed, depth, id * 5 + k, 14) - 0.5) * 0.24);
+            len_j = c_len * (0.86 + rand(seed, depth, id * 5 + k, 15) * 0.26);
+            cf = twist_frame(apex, az);
+
+            sub = build_branch(
+                seed,
+                depth: depth - 1,
+                id: id * 5 + k,
+                length: len_j,
+                r0: c_r0,
+                r1: c_r1,
+                leaf_inner: leaf_inner,
+                leaf_outer: leaf_outer,
+            );
+            sub |> rotate_x(pitch) |> place(on: cf)
+        };
+
+        // Side sprays along outer/mid branches for lush layered foliage
+        side_sprays = if depth <= 2 {
+            f_mid = eval_frame(c, 0.52);
+            side_az = (rand(seed, depth, id, 19) - 0.5) * 1.4;
+            sp = leaf_spray(leaf_inner, leaf_outer, seed, depth, id + 101);
+            sp |> rotate_x(0.85) |> place(on: twist_frame(f_mid, side_az))
+        } else {
+            combine([])
+        };
+
+        combine([wood, combine(children), side_sprays])
+    }
+}
+
+// --- Muscular Spreading Surface Roots ("Elephant Feet") ---
+fn surface_roots(seed: int, count: int) -> Surface {
+    roots = range(0, count) |>> fn(i: int) -> Surface {
+        ang = (i / (count * 1.0)) * 2.0 * pi + (rand(seed, i, 20, 0) - 0.5) * 0.28;
+        reach = 1.45 + rand(seed, i, 21, 0) * 0.65;
+        wiggle = (rand(seed, i, 22, 0) - 0.5) * 0.36;
+        perp_x = -sin(ang);
+        perp_z = cos(ang);
+
+        c = spline([
+            (x: cos(ang) * 0.12, y: 0.76, z: sin(ang) * 0.12),
+            (x: cos(ang) * reach * 0.36 + perp_x * wiggle * 0.4, y: 0.22, z: sin(ang) * reach * 0.36 + perp_z * wiggle * 0.4),
+            (x: cos(ang) * reach * 0.72 - perp_x * wiggle * 0.3, y: 0.05, z: sin(ang) * reach * 0.72 - perp_z * wiggle * 0.3),
+            (x: cos(ang) * reach, y: -0.02, z: sin(ang) * reach),
+        ]);
+        beech_bark_tube(
+            curve: c,
+            r0: 0.17,
+            r1: 0.020,
+            res_u: 12,
+            res_v: 10,
+            flute_amp: 0.20,
+            moss_base: 0.38,
+        )
+    };
+    combine(roots)
+}
+
+// --- Fallen Copper-Russet Beech Leaves Around Root Flare ---
+fn fallen_copper_leaves(leaf_copper: Surface, seed: int, count: int) -> Surface {
+    golden_angle = 2.39996323;
+    items = range(0, count) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / (count * 1.0);
+        r_dist = 0.50 + 1.95 * sqrt(frac);
+        ang = i * golden_angle + rand(seed, i, 40, 0) * 1.1;
+        yaw = rand(seed, i, 41, 0) * 2.0 * pi;
+        scl = 0.70 + rand(seed, i, 42, 0) * 0.35;
+
+        pos = (x: cos(ang) * r_dist, y: 0.015, z: sin(ang) * r_dist);
+        f = (
+            position: pos,
+            tangent: (x: cos(yaw), y: 0.06, z: sin(yaw)),
+            normal: (x: -sin(yaw), y: 0.0, z: cos(yaw)),
+            binormal: (x: 0.0, y: 1.0, z: 0.0),
+            scale: (x: scl, y: scl, z: scl),
+        );
+        place(model: leaf_copper, on: f)
+    };
+    combine(items)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    leaf_inner = beech_leaf(length: 0.24, half_width: 0.098, tint: 0.15, copper: 0.0);
+    leaf_outer = beech_leaf(length: 0.22, half_width: 0.092, tint: 0.80, copper: 0.0);
+    leaf_copper = beech_leaf(length: 0.21, half_width: 0.088, tint: 0.50, copper: 1.0);
+
+    // Tall, stately, gently sinuous silvery-grey trunk
+    trunk_curve = spline([
+        (x: 0.0, y: -0.04, z: 0.0),
+        (x: 0.05, y: 0.85, z: -0.03),
+        (x: -0.04, y: 1.75, z: 0.04),
+        (x: 0.02, y: 2.55, z: 0.0),
+    ]);
+    trunk = beech_bark_tube(
+        curve: trunk_curve,
+        r0: 0.34,
+        r1: 0.20,
+        res_u: 18,
+        res_v: 18,
+        flute_amp: 0.30,
+        moss_base: 0.36,
+    );
+    trunk_top = eval_frame(trunk_curve, 0.96);
+
+    // 5 steeply ascending primary boughs forming a grand vase-to-dome crown
+    primary_limbs = range(0, 5) |>> fn(i: int) -> Surface {
+        az = i * (2.0 * pi / 5.0) + (rand(seed, i, 50, 0) - 0.5) * 0.35;
+        pitch = 0.44 + rand(seed, i, 51, 0) * 0.24;
+        lf = twist_frame(trunk_top, az);
+        branch = build_branch(
+            seed,
+            depth: 3,
+            id: i + 1,
+            length: 1.65,
+            r0: 0.145,
+            r1: 0.075,
+            leaf_inner: leaf_inner,
+            leaf_outer: leaf_outer,
+        );
+        branch |> rotate_x(pitch) |> place(on: lf)
+    };
+
+    // Central ascending crown leader for full dome height
+    crown_leader = build_branch(
+        seed,
+        depth: 3,
+        id: 12,
+        length: 1.80,
+        r0: 0.155,
+        r1: 0.075,
+        leaf_inner: leaf_inner,
+        leaf_outer: leaf_outer,
+    ) |> place(on: trunk_top);
+
+    combine([
+        trunk,
+        surface_roots(seed: seed, count: 8),
+        fallen_copper_leaves(leaf_copper: leaf_copper, seed: seed, count: 48),
+        combine(primary_limbs),
+        crown_leader,
+    ])
+}
