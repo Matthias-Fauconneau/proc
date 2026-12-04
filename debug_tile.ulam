@@ -1,0 +1,85 @@
+// Debug color visualizer hex tile (apothem = 6.0m, pointy-top)
+// - Flat hexagonal base at y = 0.0 with 60-degree colored sectors
+// - Central tall prism (y = 0..6m) with distinct colored faces
+// - Off-center East pillar at x = 3.5m (y = 0..4.5m)
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+fn abs_f(x: float) -> float = if x < 0.0 { -x } else { x };
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn hex_radius(theta: float) -> float {
+    step = pi / 3.0;
+    a = theta + pi / 6.0;
+    k = int(a / step + 100.0) - 100;
+    local = a - k * step - step * 0.5;
+    1.0 / cos(local)
+}
+
+fn sector_color(theta: float) -> Color {
+    // 6 bright distinct colors for the 6 sectors (0..60..360 deg)
+    a = theta + pi / 6.0;
+    k = int(a / (2.0 * pi) + 100.0) - 100;
+    t = a - 2.0 * pi * k;
+    s = int(t / (pi / 3.0));
+    if s == 0 {
+        (r: 0.92, g: 0.22, b: 0.22) // E: Red
+    } else if s == 1 {
+        (r: 0.92, g: 0.85, b: 0.18) // NE: Yellow
+    } else if s == 2 {
+        (r: 0.22, g: 0.85, b: 0.30) // NW: Green
+    } else if s == 3 {
+        (r: 0.18, g: 0.85, b: 0.88) // W: Cyan
+    } else if s == 4 {
+        (r: 0.25, g: 0.40, b: 0.95) // SW: Blue
+    } else {
+        (r: 0.88, g: 0.22, b: 0.85) // SE: Magenta
+    }
+}
+
+fn hex_base(apothem: float) -> Surface {
+    gridmesh(res_u: 12, res_v: 72, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = v * 2.0 * pi;
+        r = u * hex_radius(theta) * apothem;
+        x = r * cos(theta);
+        z = r * sin(theta);
+        c = sector_color(theta);
+        ring = if u > 0.92 { 0.35 } else { 1.0 };
+        (
+            position: (x: x, y: 0.0, z: z),
+            color: (r: c.r * ring, g: c.g * ring, b: c.b * ring),
+        )
+    }) |> material(roughness: 0.8, metallic: 0.0)
+}
+
+fn colored_box(cx: float, cz: float, hx: float, hz: float, h: float, top_col: Color) -> Surface {
+    // 4 side walls + top cap
+    wall_px = gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        (position: (x: cx + hx, y: v * h, z: cz + lerp(-hz, hz, u)), color: (r: 0.95, g: 0.25, b: 0.25))
+    });
+    wall_nx = gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        (position: (x: cx - hx, y: v * h, z: cz + lerp(hz, -hz, u)), color: (r: 0.20, g: 0.90, b: 0.90))
+    });
+    wall_pz = gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        (position: (x: cx + lerp(hx, -hx, u), y: v * h, z: cz + hz), color: (r: 0.25, g: 0.45, b: 0.95))
+    });
+    wall_nz = gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        (position: (x: cx + lerp(-hx, hx, u), y: v * h, z: cz - hz), color: (r: 0.95, g: 0.90, b: 0.20))
+    });
+    cap = gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        (position: (x: cx + lerp(-hx, hx, u), y: h, z: cz + lerp(-hz, hz, v)), color: top_col)
+    });
+    combine([wall_px, wall_nx, wall_pz, wall_nz, cap]) |> material(roughness: 0.6, metallic: 0.0)
+}
+
+fn main(seed: int) -> Surface {
+    base = hex_base(apothem: 6.0);
+    center_tower = colored_box(cx: 0.0, cz: 0.0, hx: 1.4, hz: 1.4, h: 5.5, top_col: (r: 0.95, g: 0.95, b: 0.95));
+    east_pillar = colored_box(cx: 3.6, cz: 0.0, hx: 0.7, hz: 0.7, h: 4.0, top_col: (r: 1.0, g: 0.55, b: 0.15));
+    combine([base, center_tower, east_pillar])
+}

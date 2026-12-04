@@ -1,0 +1,2 @@
+// Dense mangrove hex tile (no rivers)
+fn main(seed: int) -> Surface = build_dense_tile(seed: seed);

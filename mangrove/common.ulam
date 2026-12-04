@@ -736,3 +736,143 @@ fn build_tile(seed: int, mask: int) -> Surface {
         combine(propagules),
     ])
 }
+
+// --- Dense Mangrove & Sparse-to-Dense Transition Helpers ---
+fn edge_influence_one(px: float, pz: float, e: int, apothem: float) -> float {
+    n = edge_normal(e);
+    t = edge_tangent(e);
+    half_len = apothem * 0.57735026919; // apothem / sqrt(3)
+    ax = n.x * apothem - t.x * half_len;
+    az = n.z * apothem - t.z * half_len;
+    bx = n.x * apothem + t.x * half_len;
+    bz = n.z * apothem + t.z * half_len;
+    d = dist_seg2(px, pz, ax, az, bx, bz);
+    smoothstep(apothem * 1.15, apothem * 0.12, d)
+}
+
+fn dense_edge_influence(px: float, pz: float, mask: int, apothem: float) -> float {
+    w0 = if has_edge(mask, 0) { edge_influence_one(px, pz, 0, apothem) } else { 0.0 };
+    w1 = if has_edge(mask, 1) { edge_influence_one(px, pz, 1, apothem) } else { 0.0 };
+    w2 = if has_edge(mask, 2) { edge_influence_one(px, pz, 2, apothem) } else { 0.0 };
+    w3 = if has_edge(mask, 3) { edge_influence_one(px, pz, 3, apothem) } else { 0.0 };
+    w4 = if has_edge(mask, 4) { edge_influence_one(px, pz, 4, apothem) } else { 0.0 };
+    w5 = if has_edge(mask, 5) { edge_influence_one(px, pz, 5, apothem) } else { 0.0 };
+    max_f(max_f(max_f(w0, w1), max_f(w2, w3)), max_f(w4, w5))
+}
+
+fn build_dense_tile(seed: int) -> Surface {
+    tile_seed = seed + 701;
+    apothem = APOTHEM;
+
+    mud_top = hex_mud_top(seed: tile_seed, mask: 0, apothem: apothem);
+    skirt = hex_skirt(mask: 0, apothem: apothem);
+    leaf = mangrove_leaf(length: 0.38, half_width: 0.13);
+
+    golden = 2.39996323;
+    grove = range(0, 46) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 46.0;
+        dist = 0.55 + (apothem * 0.92) * sqrt(frac);
+        ang = i * golden + (rand(tile_seed, i, 40, 0) - 0.5) * 0.35;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        py = mudbank_height(px, pz, 0, apothem);
+        scl = 0.85 + rand(tile_seed, i, 41, 0) * 0.45;
+        yaw = rand(tile_seed, i, 42, 0) * 2.0 * pi;
+        tree = mangrove_tree(seed: tile_seed, tree_idx: i, leaf: leaf);
+        place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+    };
+
+    sprout = propagule_sprout();
+    propagules = range(0, 34) |>> fn(i: int) -> Surface {
+        ang = i * golden + 0.9;
+        dist = 0.6 + rand(tile_seed, i, 60, 0) * (apothem * 0.90);
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mudbank_height(px, pz, 0, apothem);
+        if hn < 0.92 {
+            place(model: sprout, on: ground_frame(px, py - 0.03, pz, yaw: ang, scl: 0.95))
+        } else {
+            combine([])
+        }
+    };
+
+    combine([
+        mud_top,
+        skirt,
+        combine(grove),
+        pneumatophore_field(seed: tile_seed, mask: 0, count: 260, apothem: apothem),
+        combine(propagules),
+    ])
+}
+
+fn build_dense_transition_tile(seed: int, mask: int) -> Surface {
+    tile_seed = seed + mask * 101;
+    apothem = APOTHEM;
+
+    mud_top = hex_mud_top(seed: tile_seed, mask: 0, apothem: apothem);
+    skirt = hex_skirt(mask: 0, apothem: apothem);
+    leaf = mangrove_leaf(length: 0.37, half_width: 0.125);
+
+    golden = 2.39996323;
+    // Sparse baseline grove, boosted in scale near dense-neighbor edges
+    base_grove = range(0, 22) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 22.0;
+        dist = 1.0 + (apothem * 0.84) * sqrt(frac);
+        ang = i * golden + (rand(tile_seed, i, 40, 0) - 0.5) * 0.35;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mudbank_height(px, pz, 0, apothem);
+        inf = dense_edge_influence(px, pz, mask, apothem);
+        rim_taper = if hn > 0.72 { lerp(0.70, 1.0, inf) } else { 1.0 };
+        scl = (0.70 + rand(tile_seed, i, 41, 0) * 0.38) * rim_taper * lerp(1.0, 1.22, inf);
+        yaw = rand(tile_seed, i, 42, 0) * 2.0 * pi;
+        tree = mangrove_tree(seed: tile_seed, tree_idx: i, leaf: leaf);
+        place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+    };
+
+    // Additional mangrove trees concentrated along edges bordering dense tiles
+    edge_grove = range(0, 26) |>> fn(i: int) -> Surface {
+        frac = (i + 0.5) / 26.0;
+        dist = 0.65 + (apothem * 0.92) * sqrt(frac);
+        ang = i * golden + 1.37 + (rand(tile_seed, i, 70, 0) - 0.5) * 0.35;
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        inf = dense_edge_influence(px, pz, mask, apothem);
+        prob = smoothstep(0.18, 0.82, inf);
+        if inf < 0.20 || rand(tile_seed, i, 71, 0) > prob {
+            combine([])
+        } else {
+            py = mudbank_height(px, pz, 0, apothem);
+            scl = (0.78 + rand(tile_seed, i, 72, 0) * 0.42) * lerp(0.80, 1.08, inf);
+            yaw = rand(tile_seed, i, 73, 0) * 2.0 * pi;
+            tree = mangrove_tree(seed: tile_seed, tree_idx: i + 30, leaf: leaf);
+            place(model: tree, on: ground_frame(px, py, pz, yaw: yaw, scl: scl))
+        }
+    };
+
+    sprout = propagule_sprout();
+    propagules = range(0, 28) |>> fn(i: int) -> Surface {
+        ang = i * golden + 0.9;
+        dist = 0.7 + rand(tile_seed, i, 60, 0) * (apothem * 0.88);
+        px = cos(ang) * dist;
+        pz = sin(ang) * dist;
+        hn = hex_norm(px, pz, apothem);
+        py = mudbank_height(px, pz, 0, apothem);
+        if hn < 0.90 {
+            place(model: sprout, on: ground_frame(px, py - 0.03, pz, yaw: ang, scl: 0.92))
+        } else {
+            combine([])
+        }
+    };
+
+    combine([
+        mud_top,
+        skirt,
+        combine(base_grove),
+        combine(edge_grove),
+        pneumatophore_field(seed: tile_seed, mask: 0, count: 210, apothem: apothem),
+        combine(propagules),
+    ])
+}
