@@ -1,0 +1,260 @@
+// Procedural Deep-Space Probe & Solar Array Spacecraft
+// Demonstrates parabolic high-gain dish antenna with tripod feed horn,
+// crinkled gold Kapton MLI bus, gridded solar wings, magnetometer boom,
+// and ribbed thruster nozzle.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: (x: x, y: y, z: z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+// --- Gold Kapton MLI Spacecraft Bus (Decagonal with Crinkle Perturbation) ---
+fn gold_mli_bus(seed: int) -> Surface {
+    gold_a = rgb(0.92, 0.72, 0.22);
+    gold_b = rgb(0.76, 0.52, 0.12);
+    dark   = rgb(0.18, 0.20, 0.24);
+
+    // 10-sided bus body (y = 0.0..1.55, r ~ 1.15)
+    body = gridmesh(res_u: 50, res_v: 24, tex_res: 64, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        y = lerp(0.0, 1.55, v);
+        // Subtle crinkled Kapton foil via Worley facets + trig waves
+        w = worley(seed + 13, cos(a) * 4.5, y * 3.5, sin(a) * 4.5);
+        crinkle = 0.028 * sin(a * 17.0 + y * 11.0) * cos(a * 9.0 - y * 15.0)
+                + 0.022 * (1.0 - w.edge);
+        r = 1.15 + crinkle;
+        c = rgb(
+            lerp(gold_b.r, gold_a.r, 0.5 + crinkle * 12.0),
+            lerp(gold_b.g, gold_a.g, 0.5 + crinkle * 12.0),
+            lerp(gold_b.b, gold_a.b, 0.5 + crinkle * 12.0),
+        );
+        (position: v3(cos(a) * r, y, sin(a) * r), color: c)
+    }) |> material(roughness: 0.24, metallic: 0.92);
+
+    top_deck = cyl_y(0.0, 1.55, 1.62, 0.0, 1.16, 1.16, 10, dark) |> material(roughness: 0.45, metallic: 0.65);
+    bot_deck = cyl_y(0.0, -0.06, 0.0, 0.0, 1.16, 1.16, 10, dark) |> material(roughness: 0.45, metallic: 0.65);
+
+    // Structural titanium adapter ring
+    collar = cyl_y(0.0, 1.62, 1.85, 0.0, 0.72, 0.62, 24, rgb(0.70, 0.72, 0.76))
+        |> material(roughness: 0.28, metallic: 0.88);
+
+    combine([body, top_deck, bot_deck, collar])
+}
+
+// --- High-Gain Parabolic Dish Antenna & Tripod Feed Horn ---
+fn high_gain_dish() -> Surface {
+    white_dish = rgb(0.92, 0.93, 0.95);
+    silver_rim = rgb(0.75, 0.78, 0.82);
+    titanium   = rgb(0.55, 0.58, 0.62);
+    gold       = rgb(0.88, 0.68, 0.22);
+
+    // Parabolic reflector (y = 1.85..2.65, r = 0..2.15)
+    dish_top = gridmesh(res_u: 64, res_v: 20, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * 2.15;
+        y = 1.85 + 0.16 * r * r;
+        panel = 0.04 * smoothstep(0.94, 0.99, cos(a * 12.0));
+        c = rgb(white_dish.r - panel, white_dish.g - panel, white_dish.b - panel);
+        (position: v3(cos(a) * r, y, sin(a) * r), color: c)
+    }) |> material(roughness: 0.30, metallic: 0.20);
+
+    dish_back = gridmesh(res_u: 64, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * 2.15;
+        y = 1.79 + 0.16 * r * r;
+        (position: v3(cos(a) * r, y, sin(a) * r), color: silver_rim)
+    }) |> material(roughness: 0.35, metallic: 0.80);
+
+    // Central feed horn + sub-reflector & 3 tripod struts
+    feed = cyl_y(0.0, 1.85, 2.38, 0.0, 0.16, 0.10, 20, gold) |> material(roughness: 0.24, metallic: 0.90);
+    sub_ref = cyl_y(0.0, 3.05, 3.22, 0.0, 0.28, 0.12, 24, titanium) |> material(roughness: 0.25, metallic: 0.88);
+
+    struts = combine(range(0, 3) |>> fn(i: int) -> Surface {
+        ang = i * (2.0 * pi / 3.0) + 0.3;
+        ca = cos(ang);
+        sa = sin(ang);
+        c = spline([
+            v3(ca * 1.45, 2.18, sa * 1.45),
+            v3(ca * 0.72, 2.66, sa * 0.72),
+            v3(ca * 0.14, 3.12, sa * 0.14),
+        ]);
+        swept_tube(c, 0.032, 12, titanium)
+    }) |> material(roughness: 0.28, metallic: 0.85);
+
+    combine([dish_top, dish_back, feed, sub_ref, struts])
+}
+
+// --- Gridded Solar Array Wing ---
+fn solar_wing(side: float) -> Surface {
+    frame_col = rgb(0.62, 0.65, 0.70);
+    cell_col  = rgb(0.06, 0.14, 0.38);
+    grid_col  = rgb(0.75, 0.80, 0.88);
+
+    x_in  = side * 1.42;
+    x_out = side * 5.85;
+    x0 = if side > 0.0 { x_in } else { x_out };
+    x1 = if side > 0.0 { x_out } else { x_in };
+
+    // Pivot boom connecting bus to solar wing
+    boom = swept_tube(spline([v3(side * 1.12, 0.82, 0.0), v3(x_in, 0.82, 0.0)]), 0.065, 8, frame_col)
+        |> material(roughness: 0.28, metallic: 0.88);
+
+    // Solar panel substrate frame
+    backing = box_mesh(x0, x1, 0.78, 0.85, -0.78, 0.78, frame_col)
+        |> material(roughness: 0.35, metallic: 0.85);
+
+    // Top photovoltaic cells with silver busbar grid
+    cells = gridmesh(res_u: 48, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(x0 + 0.06, x1 - 0.06, u);
+        z = lerp(-0.72, 0.72, v);
+        // 4 hinged sub-panels along X, 6 cells along Z
+        hinge = smoothstep(0.95, 0.99, abs(cos(u * 4.0 * pi)));
+        bus_u = smoothstep(0.92, 0.98, abs(cos(u * 16.0 * pi)));
+        bus_v = smoothstep(0.92, 0.98, abs(cos(v * 6.0 * pi)));
+        line = clamp(bus_u + bus_v + hinge, 0.0, 1.0);
+        c = rgb(
+            lerp(cell_col.r, grid_col.r, line * 0.75),
+            lerp(cell_col.g, grid_col.g, line * 0.75),
+            lerp(cell_col.b, grid_col.b, line * 0.75),
+        );
+        (position: v3(x, 0.856, z), color: c)
+    }) |> material(roughness: 0.14, metallic: 0.35);
+
+    combine([boom, backing, cells])
+}
+
+// --- Ribbed Main Thruster Bell ---
+fn thruster_bell() -> Surface {
+    metal = rgb(0.32, 0.34, 0.38);
+    gridmesh(res_u: 36, res_v: 18, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        y = lerp(-0.06, -0.88, v);
+        r_base = 0.22 + 0.36 * sqrt(v);
+        rib = 0.014 * sin(v * 18.0 * pi);
+        r = r_base + rib;
+        (position: v3(cos(a) * r, y, sin(a) * r), color: metal)
+    }) |> material(roughness: 0.26, metallic: 0.88)
+}
+
+// --- Magnetometer Boom & Science Scan Turret ---
+fn instruments() -> Surface {
+    titanium = rgb(0.65, 0.68, 0.72);
+    gold     = rgb(0.88, 0.68, 0.22);
+    lens     = rgb(0.08, 0.16, 0.28);
+
+    // Long magnetometer boom extending along -Z
+    mag_boom = combine([
+        swept_tube(spline([v3(-0.12, 0.95, -1.12), v3(-0.06, 0.95, -4.65)]), 0.025, 16, titanium),
+        swept_tube(spline([v3( 0.12, 0.95, -1.12), v3( 0.06, 0.95, -4.65)]), 0.025, 16, titanium),
+        swept_tube(spline([v3( 0.0,  0.75, -1.12), v3( 0.0,  0.85, -4.65)]), 0.025, 16, titanium),
+        box_mesh(-0.16, 0.16, 0.78, 1.08, -4.95, -4.60, gold),
+    ]) |> material(roughness: 0.26, metallic: 0.88);
+
+    // Science optical scan platform on +Z
+    scan = combine([
+        swept_tube(spline([v3(0.0, 0.82, 1.12), v3(0.0, 0.82, 1.65)]), 0.06, 8, titanium),
+        box_mesh(-0.28, 0.28, 0.62, 1.05, 1.65, 2.10, gold),
+        cyl_y(0.0, 1.05, 1.25, 1.88, 0.15, 0.15, 16, titanium),
+    ]) |> material(roughness: 0.24, metallic: 0.90);
+
+    aperture = cyl_y(0.0, 1.24, 1.26, 1.88, 0.12, 0.12, 16, lens)
+        |> material(roughness: 0.06, metallic: 0.20);
+
+    combine([mag_boom, scan, aperture])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        gold_mli_bus(seed),
+        high_gain_dish(),
+        solar_wing(-1.0),
+        solar_wing( 1.0),
+        thruster_bell(),
+        instruments(),
+    ])
+}

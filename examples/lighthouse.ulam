@@ -1,0 +1,216 @@
+// Procedural Coastal Lighthouse on a Sea Cliff
+// Demonstrates Worley-faceted basalt sea cliff, foaming ocean waves,
+// striped masonry tower, keeper's cottage, and brass/copper lantern cupola.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Primitives ---
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: (x: x, y: y, z: z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+fn cyl_y(cx: float, y0: float, y1: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        y = lerp(y0, y1, v);
+        (position: v3(cx + cos(a) * r, y, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(cx + cos(a) * r, y0, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(cx + cos(a) * r, y1, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+// --- Ocean Waves & Basalt Sea Cliff ---
+fn sea_and_cliff(seed: int) -> Surface {
+    ocean = gridmesh(res_u: 56, res_v: 56, eval_point: fn(u: float, v: float) -> Vertex {
+        px = lerp(-6.2, 6.2, u);
+        pz = lerp(-6.2, 6.2, v);
+        r = sqrt(px * px + pz * pz);
+        swell = 0.08 * sin(px * 1.4 + pz * 0.9) + 0.04 * cos(px * 3.1 - pz * 2.4);
+        // Sea foam ring around the cliff shoreline (r ~ 3.2..4.1)
+        foam_band = exp(-6.5 * (r - 3.65) * (r - 3.65)) * (0.55 + 0.45 * sin(px * 4.5 + pz * 4.0));
+        foam = smoothstep(0.32, 0.72, foam_band);
+        col = rgb(
+            lerp(0.06, 0.88, foam),
+            lerp(0.28, 0.93, foam),
+            lerp(0.42, 0.96, foam),
+        );
+        (position: v3(px, swell, pz), color: col)
+    }) |> material(roughness: 0.18, metallic: 0.05);
+
+    cliff = gridmesh(res_u: 64, res_v: 36, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        lobe = 1.0 + 0.18 * sin(theta * 3.0 + 0.6) + 0.10 * cos(theta * 5.0 - 0.8);
+        r = v * 3.85 * lobe;
+        px = cos(theta) * r;
+        pz = sin(theta) * r;
+
+        cell = worley(seed + 71, px * 1.15, 0.0, pz * 1.15);
+        crag = 0.34 * (1.0 - cell.edge) + 0.12 * sin(px * 2.2 + pz * 1.8);
+        // Flat grassy plateau at top (v < 0.56), steep craggy drop into ocean
+        py = lerp(1.42, -0.25 + crag, smoothstep(0.54, 0.95, v));
+
+        grass = smoothstep(0.65, 0.50, v) * smoothstep(0.85, 1.25, py);
+        col = rgb(
+            lerp(0.24 + 0.05 * cell.edge, 0.24, grass),
+            lerp(0.25 + 0.05 * cell.edge, 0.46, grass),
+            lerp(0.28 + 0.04 * cell.edge, 0.18, grass),
+        );
+        (position: v3(px, py, pz), color: col)
+    }) |> material(roughness: 0.88, metallic: 0.0);
+
+    combine([ocean, cliff])
+}
+
+// --- Striped Lighthouse Tower & Lantern ---
+fn lighthouse_tower() -> Surface {
+    white = rgb(0.94, 0.93, 0.90);
+    red   = rgb(0.78, 0.14, 0.12);
+    stone = rgb(0.42, 0.43, 0.45);
+    dark  = rgb(0.14, 0.15, 0.18);
+    brass = rgb(0.86, 0.68, 0.24);
+    verdigris = rgb(0.22, 0.54, 0.48);
+    glow  = rgb(1.0, 0.88, 0.45);
+
+    tx = -0.35;
+    tz = -0.25;
+
+    // Tapered striped masonry shaft (y = 1.40..7.05)
+    shaft = gridmesh(res_u: 48, res_v: 40, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        y = lerp(1.40, 7.05, v);
+        r = lerp(1.12, 0.68, v);
+        // 5 alternating white/red horizontal bands
+        band = sin(v * 5.0 * pi);
+        is_red = smoothstep(-0.08, 0.08, band);
+        col = rgb(lerp(white.r, red.r, is_red), lerp(white.g, red.g, is_red), lerp(white.b, red.b, is_red));
+        (position: v3(tx + cos(a) * r, y, tz + sin(a) * r), color: col)
+    }) |> material(roughness: 0.72, metallic: 0.0);
+
+    // Stone base plinth & flared corbel gallery deck
+    plinth = cyl_y(tx, 1.35, 1.75, tz, 1.24, 1.15, 24, stone) |> material(roughness: 0.85, metallic: 0.0);
+    corbel = cyl_y(tx, 7.00, 7.38, tz, 0.68, 0.98, 32, stone) |> material(roughness: 0.78, metallic: 0.0);
+    deck   = cyl_y(tx, 7.38, 7.50, tz, 1.00, 1.00, 32, dark) |> material(roughness: 0.55, metallic: 0.3);
+
+    // Gallery railing posts & top ring
+    posts = combine(range(0, 12) |>> fn(i: int) -> Surface {
+        ang = (i / 12.0) * 2.0 * pi;
+        cyl_y(tx + cos(ang) * 0.94, 7.50, 7.88, tz + sin(ang) * 0.94, 0.025, 0.025, 8, dark)
+    }) |> material(roughness: 0.45, metallic: 0.7);
+    rail = gridmesh(res_u: 32, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        y = lerp(7.84, 7.90, v);
+        (position: v3(tx + cos(a) * 0.94, y, tz + sin(a) * 0.94), color: dark)
+    }) |> material(roughness: 0.45, metallic: 0.7);
+
+    // Glowing Fresnel lantern core + brass mullions
+    lens = cyl_y(tx, 7.50, 8.28, tz, 0.52, 0.52, 24, glow) |> material(roughness: 0.12, metallic: 0.0);
+    mullions = combine(range(0, 8) |>> fn(i: int) -> Surface {
+        ang = (i / 8.0) * 2.0 * pi;
+        cyl_y(tx + cos(ang) * 0.56, 7.50, 8.32, tz + sin(ang) * 0.56, 0.03, 0.03, 8, brass)
+    }) |> material(roughness: 0.25, metallic: 0.88);
+
+    // Verdigris copper cupola dome & finial
+    dome = gridmesh(res_u: 32, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        phi = v * pi * 0.52;
+        r = 0.66 * cos(phi);
+        y = 8.30 + 0.62 * sin(phi);
+        (position: v3(tx + cos(a) * r, y, tz + sin(a) * r), color: verdigris)
+    }) |> material(roughness: 0.38, metallic: 0.65);
+    finial = cyl_y(tx, 8.90, 9.38, tz, 0.035, 0.008, 10, brass) |> material(roughness: 0.24, metallic: 0.90);
+
+    combine([shaft, plinth, corbel, deck, posts, rail, lens, mullions, dome, finial])
+}
+
+// --- Keeper's Whitewashed Cottage ---
+fn keepers_cottage() -> Surface {
+    wall_col = rgb(0.92, 0.91, 0.88);
+    roof_col = rgb(0.68, 0.22, 0.16);
+    wood_col = rgb(0.24, 0.14, 0.09);
+    win_col  = rgb(0.98, 0.84, 0.44);
+
+    // Positioned beside tower on the cliff plateau
+    cx = 1.15;
+    cz = 0.85;
+    walls = box_mesh(cx - 0.72, cx + 0.72, 1.38, 2.25, cz - 0.58, cz + 0.58, wall_col)
+        |> material(roughness: 0.82, metallic: 0.0);
+
+    // Pitched red-tile gable roof
+    roof = gridmesh(res_u: 12, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(cx - 0.84, cx + 0.84, u);
+        s = v * 2.0 - 1.0;
+        z = cz + s * 0.72;
+        y = 2.24 + 0.58 * (1.0 - abs(s));
+        (position: v3(x, y, z), color: roof_col)
+    }) |> material(roughness: 0.65, metallic: 0.0);
+
+    chimney = box_mesh(cx + 0.35, cx + 0.55, 2.45, 3.05, cz - 0.12, cz + 0.12, rgb(0.55, 0.24, 0.18))
+        |> material(roughness: 0.82, metallic: 0.0);
+    door = box_mesh(cx - 0.16, cx + 0.16, 1.42, 2.02, cz + 0.57, cz + 0.61, wood_col);
+    win  = box_mesh(cx + 0.28, cx + 0.56, 1.65, 1.98, cz + 0.57, cz + 0.61, win_col);
+
+    combine([walls, roof, chimney, door, win])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        sea_and_cliff(seed),
+        lighthouse_tower(),
+        keepers_cottage(),
+    ])
+}

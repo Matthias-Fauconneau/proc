@@ -1,0 +1,299 @@
+// Procedural Concert Violin & Pernambuco Bow
+// Demonstrates figure-8 arched soundbox with wood flame & purfling,
+// f-holes, spiral-carved scroll, ebony fittings, and taut metallic strings.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn max_f(a: float, b: float) -> float = if a > b { a } else { b };
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Classic Figure-8 Violin Half-Width Profile ---
+fn violin_half_w(t: float) -> float {
+    // End rounding envelope
+    env = sqrt(max_f(0.0, sin(t * pi)));
+    // Lower bout (t~0.26) wider than upper bout (t~0.76), pinched C-bout waist (t~0.53)
+    bout = 1.06 + 0.22 * (1.0 - t) - 0.56 * exp(-42.0 * (t - 0.53) * (t - 0.53));
+    1.12 * env * bout
+}
+
+// --- Primitives ---
+fn cyl_x(x0: float, x1: float, cy: float, cz: float, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    body = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = lerp(r0, r1, v);
+        x = lerp(x0, x1, v);
+        (position: v3(x, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    cap0 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r0;
+        (position: v3(x0, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    cap1 = gridmesh(res_u: res_u, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v * r1;
+        (position: v3(x1, cy + cos(a) * r, cz + sin(a) * r), color: col)
+    });
+    combine([body, cap0, cap1])
+}
+
+fn swept_taper(curve: Spline, r0: float, r1: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        r = lerp(r0, r1, u);
+        offset = add3(
+            scale3(f.normal, cos(theta) * r),
+            scale3(f.binormal, sin(theta) * r),
+        );
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+fn quad_face(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, col: Color) -> Surface {
+    gridmesh(res_u: 2, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        x = lerp(lerp(p0.x, p1.x, u), lerp(p3.x, p2.x, u), v);
+        y = lerp(lerp(p0.y, p1.y, u), lerp(p3.y, p2.y, u), v);
+        z = lerp(lerp(p0.z, p1.z, u), lerp(p3.z, p2.z, u), v);
+        (position: v3(x, y, z), color: col)
+    })
+}
+
+fn box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, col: Color) -> Surface {
+    c000 = v3(x0, y0, z0);
+    c100 = v3(x1, y0, z0);
+    c110 = v3(x1, y1, z0);
+    c010 = v3(x0, y1, z0);
+    c001 = v3(x0, y0, z1);
+    c101 = v3(x1, y0, z1);
+    c111 = v3(x1, y1, z1);
+    c011 = v3(x0, y1, z1);
+    combine([
+        quad_face(c001, c101, c111, c011, col),
+        quad_face(c100, c000, c010, c110, col),
+        quad_face(c101, c100, c110, c111, col),
+        quad_face(c000, c001, c011, c010, col),
+        quad_face(c011, c111, c110, c010, col),
+        quad_face(c000, c100, c101, c001, col),
+    ])
+}
+
+// --- Arched Violin Soundbox (Top Plate, Back Plate & Ribs) ---
+fn violin_body() -> Surface {
+    // Sunburst amber-maple -> deep chestnut edge + purfling inlay
+    top_plate = gridmesh(res_u: 64, res_v: 40, eval_point: fn(u: float, v: float) -> Vertex {
+        t = u;
+        z = lerp(-2.10, 1.70, t);
+        hw = violin_half_w(t);
+        s = v * 2.0 - 1.0;
+        x = s * hw;
+
+        // Smooth arching across width & length
+        arch_x = max_f(0.0, 1.0 - s * s);
+        arch_z = sin(t * pi);
+        y = 0.42 + 0.17 * arch_x * arch_z;
+
+        // Sunburst + subtle spruce grain + dark purfling near rim (|s| ~ 0.90)
+        edge = smoothstep(0.35, 0.96, abs(s)) + smoothstep(0.35, 0.96, abs(t - 0.5) * 2.0) * 0.45;
+        sun = clamp(edge, 0.0, 1.0);
+        grain = 0.03 * sin(x * 46.0 + z * 2.0);
+        purf = exp(-320.0 * (abs(s) - 0.90) * (abs(s) - 0.90)) * smoothstep(0.04, 0.12, t) * smoothstep(0.96, 0.88, t);
+
+        r = lerp(0.84, 0.36, sun) + grain;
+        g = lerp(0.46, 0.12, sun) + grain * 0.6;
+        b = lerp(0.12, 0.04, sun);
+        (position: v3(x, y, z), color: rgb(r * (1.0 - purf * 0.8), g * (1.0 - purf * 0.8), b * (1.0 - purf * 0.8)))
+    });
+
+    back_plate = gridmesh(res_u: 64, res_v: 32, eval_point: fn(u: float, v: float) -> Vertex {
+        t = u;
+        z = lerp(-2.10, 1.70, t);
+        hw = violin_half_w(t);
+        s = v * 2.0 - 1.0;
+        x = s * hw;
+        arch_x = max_f(0.0, 1.0 - s * s);
+        arch_z = sin(t * pi);
+        y = 0.0 - 0.11 * arch_x * arch_z;
+        flame = 0.04 * sin(z * 28.0 + abs(x) * 6.0);
+        (position: v3(x, y, z), color: rgb(0.54 + flame, 0.20 + flame * 0.5, 0.06))
+    });
+
+    // Side ribs connecting top & back
+    rib_pos = gridmesh(res_u: 64, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.10, 1.70, u);
+        x = violin_half_w(u);
+        y = lerp(0.0, 0.42, v);
+        (position: v3(x, y, z), color: rgb(0.42, 0.14, 0.05))
+    });
+    rib_neg = gridmesh(res_u: 64, res_v: 2, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-2.10, 1.70, u);
+        x = -violin_half_w(u);
+        y = lerp(0.0, 0.42, v);
+        (position: v3(x, y, z), color: rgb(0.42, 0.14, 0.05))
+    });
+
+    combine([top_plate, back_plate, rib_pos, rib_neg]) |> material(roughness: 0.14, metallic: 0.05)
+}
+
+// --- Carved F-Holes ---
+fn f_hole(side: float) -> Surface {
+    dark = rgb(0.03, 0.02, 0.02);
+    c = spline([
+        v3(side * 0.30, 0.56,  0.22),
+        v3(side * 0.36, 0.58, -0.05),
+        v3(side * 0.42, 0.57, -0.35),
+        v3(side * 0.48, 0.55, -0.62),
+    ]);
+    swept_taper(c, 0.028, 0.032, 20, dark) |> material(roughness: 0.85, metallic: 0.0)
+}
+
+// --- Neck, Pegbox, Tuning Pegs & Spiral Scroll ---
+fn neck_and_scroll() -> Surface {
+    maple = rgb(0.76, 0.48, 0.22);
+    ebony = rgb(0.06, 0.06, 0.07);
+
+    // Maple neck
+    neck = gridmesh(res_u: 20, res_v: 16, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(1.62, 3.82, u);
+        theta = v * pi;
+        w = lerp(0.22, 0.14, u);
+        x = cos(theta) * w;
+        y = 0.50 - sin(theta) * 0.14;
+        (position: v3(x, y, z), color: maple)
+    }) |> material(roughness: 0.24, metallic: 0.0);
+
+    // Ebony fingerboard
+    fingerboard = gridmesh(res_u: 24, res_v: 10, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(0.65, 3.78, u);
+        s = v * 2.0 - 1.0;
+        w = lerp(0.24, 0.14, u);
+        x = s * w;
+        y = 0.58 + 0.06 * (1.0 - s * s) + 0.06 * (1.0 - u);
+        (position: v3(x, y, z), color: ebony)
+    }) |> material(roughness: 0.22, metallic: 0.0);
+
+    // Pegbox
+    pegbox = box_mesh(-0.14, 0.14, 0.38, 0.62, 3.80, 4.55, maple) |> material(roughness: 0.20, metallic: 0.0);
+
+    // 4 Ebony tuning pegs
+    pegs = combine([
+        cyl_x(-0.46, -0.14, 0.50, 3.98, 0.045, 0.025, 12, ebony),
+        cyl_x(-0.46, -0.14, 0.50, 4.32, 0.045, 0.025, 12, ebony),
+        cyl_x( 0.14,  0.46, 0.50, 4.14, 0.025, 0.045, 12, ebony),
+        cyl_x( 0.14,  0.46, 0.50, 4.46, 0.025, 0.045, 12, ebony),
+    ]) |> material(roughness: 0.22, metallic: 0.0);
+
+    // Carved spiral scroll
+    scroll = gridmesh(res_u: 48, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        ang = u * 2.2 * 2.0 * pi;
+        sp_r = 0.22 * exp(-0.26 * ang);
+        cy = 0.58 + sp_r * sin(ang);
+        cz = 4.74 + sp_r * cos(ang);
+        theta = v * 2.0 * pi;
+        tr = 0.065 * (1.0 - 0.55 * u);
+        px = cos(theta) * (0.11 - 0.05 * u);
+        py = cy + sin(theta) * tr;
+        pz = cz + sin(theta) * tr * 0.4;
+        (position: v3(px, py, pz), color: maple)
+    }) |> material(roughness: 0.16, metallic: 0.05);
+
+    combine([neck, fingerboard, pegbox, pegs, scroll])
+}
+
+// --- Bridge, Tailpiece, Chinrest & 4 Metallic Strings ---
+fn fittings_and_strings() -> Surface {
+    ebony = rgb(0.06, 0.06, 0.07);
+    maple = rgb(0.84, 0.68, 0.42);
+    steel = rgb(0.82, 0.84, 0.88);
+
+    // Maple bridge
+    bridge = box_mesh(-0.22, 0.22, 0.56, 0.82, -0.38, -0.33, maple) |> material(roughness: 0.45, metallic: 0.0);
+
+    // Ebony tailpiece & chinrest
+    tailpiece = gridmesh(res_u: 12, res_v: 6, eval_point: fn(u: float, v: float) -> Vertex {
+        z = lerp(-1.95, -0.95, u);
+        w = lerp(0.09, 0.20, u);
+        s = v * 2.0 - 1.0;
+        (position: v3(s * w, 0.56 + 0.07 * u, z), color: ebony)
+    }) |> material(roughness: 0.22, metallic: 0.0);
+
+    chinrest = gridmesh(res_u: 24, res_v: 8, eval_point: fn(u: float, v: float) -> Vertex {
+        a = u * 2.0 * pi;
+        r = v;
+        px = -0.58 + cos(a) * 0.42 * r;
+        pz = -1.52 + sin(a) * 0.32 * r;
+        py = 0.58 + 0.08 * (1.0 - r * r * 0.5);
+        (position: v3(px, py, pz), color: ebony)
+    }) |> material(roughness: 0.20, metallic: 0.0);
+
+    // 4 Taut metallic strings over the bridge
+    strings = combine(range(0, 4) |>> fn(i: int) -> Surface {
+        t_s = (i / 3.0) - 0.5;
+        x_br = t_s * 0.30;
+        x_tp = t_s * 0.20;
+        x_nt = t_s * 0.18;
+        c = spline([
+            v3(x_tp, 0.63, -0.98),
+            v3(x_br, 0.83, -0.35),
+            v3(x_nt, 0.65,  3.75),
+        ]);
+        swept_taper(c, 0.011, 0.009, 24, steel)
+    }) |> material(roughness: 0.14, metallic: 0.95);
+
+    combine([bridge, tailpiece, chinrest, strings])
+}
+
+// --- Pernambuco Violin Bow ---
+fn violin_bow() -> Surface {
+    wood  = rgb(0.46, 0.15, 0.07);
+    ebony = rgb(0.06, 0.06, 0.07);
+    hair  = rgb(0.94, 0.92, 0.86);
+
+    bx = 1.75;
+    stick_c = spline([
+        v3(bx, 0.28, -2.35),
+        v3(bx, 0.22,  0.80),
+        v3(bx, 0.28,  4.25),
+    ]);
+    stick = swept_taper(stick_c, 0.042, 0.022, 32, wood) |> material(roughness: 0.18, metallic: 0.05);
+    tip   = box_mesh(bx - 0.025, bx + 0.025, 0.10, 0.30, 4.18, 4.30, hair) |> material(roughness: 0.40, metallic: 0.0);
+    frog  = box_mesh(bx - 0.045, bx + 0.045, 0.08, 0.28, -2.25, -1.80, ebony) |> material(roughness: 0.22, metallic: 0.0);
+    horsehair = box_mesh(bx - 0.022, bx + 0.022, 0.10, 0.13, -1.85, 4.22, hair) |> material(roughness: 0.65, metallic: 0.0);
+
+    combine([stick, tip, frog, horsehair])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    combine([
+        violin_body(),
+        f_hole(-1.0),
+        f_hole( 1.0),
+        neck_and_scroll(),
+        fittings_and_strings(),
+        violin_bow(),
+    ])
+}

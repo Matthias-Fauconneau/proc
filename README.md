@@ -19,6 +19,8 @@
   </tr>
   <tr>
     <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/beetle.png" alt="beetle" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/violin.png" alt="violin" /></td>
+    <td><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/spacecraft.png" alt="spacecraft" /></td>
   </tr>
 </table>
 
