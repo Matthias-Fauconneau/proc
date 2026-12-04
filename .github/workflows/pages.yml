@@ -4,6 +4,12 @@ on:
   push:
     branches: ["master"]
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Force full rebuild of all gallery GLBs (ignore cache)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -21,23 +27,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Restore cached gallery GLBs
+        if: ${{ !inputs.force_rebuild }}
+        uses: actions/cache@v4
+        with:
+          path: .glb_cache
+          key: glb-cache-${{ github.run_id }}
+          restore-keys: glb-cache-
+
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Build ulam compiler
-        run: cargo build --release
-
-      - name: Compile README gallery examples to GLB
+      - name: Compile README gallery examples to GLB (incremental)
+        env:
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
         run: |
-          mkdir -p _site
+          mkdir -p _site .glb_cache
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           import re
+          import shutil
           import subprocess
+
+          force_rebuild = os.environ.get("FORCE_REBUILD") == "true"
 
           with open("README.md", "r", encoding="utf-8") as f:
               readme = f.read()
@@ -53,13 +70,28 @@ jobs:
           if not entries:
               raise RuntimeError("No .ulam scripts found in README.md gallery")
 
+          def model_hash(modules):
+              h = hashlib.sha256()
+              for m in modules:
+                  if os.path.basename(m) == "common.ulam":
+                      continue
+                  h.update(m.encode("utf-8"))
+                  with open(m, "rb") as mf:
+                      h.update(mf.read())
+              return h.hexdigest()
+
           ulam_bin = os.path.abspath("target/release/ulam")
+          compiler_built = False
           models = []
+          rebuilt = 0
+          cached = 0
 
           for script_path, poster_url in entries:
               script_dir = os.path.dirname(script_path)
               stem = os.path.splitext(os.path.basename(script_path))[0]
               out_glb = os.path.abspath(os.path.join("_site", f"{stem}.glb"))
+              cache_glb = os.path.join(".glb_cache", f"{stem}.glb")
+              cache_meta = os.path.join(".glb_cache", f"{stem}.meta.json")
 
               with open(script_path, "r", encoding="utf-8") as f:
                   first_line = f.readline().strip()
@@ -72,15 +104,50 @@ jobs:
                   os.path.join(script_dir, mod)
                   for mod in first_line[len(prefix):].split()
               ]
-              cmd = [ulam_bin, *modules, "-o", out_glb]
-              print("Running:", " ".join(cmd), flush=True)
-              proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
-              print(proc.stdout, end="", flush=True)
+              digest = model_hash(modules)
 
-              stats = re.search(r"\((\d+)\s+vertices,\s+(\d+)\s+triangles\)", proc.stdout)
-              vertices = int(stats.group(1)) if stats else 0
-              triangles = int(stats.group(2)) if stats else 0
-              size_kb = round(os.path.getsize(out_glb) / 1024.0, 1)
+              meta = None
+              if not force_rebuild and os.path.exists(cache_glb) and os.path.exists(cache_meta):
+                  try:
+                      with open(cache_meta, "r", encoding="utf-8") as mf:
+                          candidate = json.load(mf)
+                      if candidate.get("hash") == digest:
+                          meta = candidate
+                  except (OSError, json.JSONDecodeError):
+                      meta = None
+
+              if meta is not None:
+                  shutil.copy2(cache_glb, out_glb)
+                  vertices = meta["vertices"]
+                  triangles = meta["triangles"]
+                  size_kb = meta["size_kb"]
+                  cached += 1
+                  print(f"Cached: {stem}.glb ({size_kb} KB)", flush=True)
+              else:
+                  if not compiler_built:
+                      print("Building ulam compiler...", flush=True)
+                      subprocess.run(["cargo", "build", "--release"], check=True)
+                      compiler_built = True
+
+                  cmd = [ulam_bin, *modules, "-o", out_glb]
+                  print("Compiling:", " ".join(cmd), flush=True)
+                  proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+                  print(proc.stdout, end="", flush=True)
+
+                  stats = re.search(r"\((\d+)\s+vertices,\s+(\d+)\s+triangles\)", proc.stdout)
+                  vertices = int(stats.group(1)) if stats else 0
+                  triangles = int(stats.group(2)) if stats else 0
+                  size_kb = round(os.path.getsize(out_glb) / 1024.0, 1)
+
+                  shutil.copy2(out_glb, cache_glb)
+                  with open(cache_meta, "w", encoding="utf-8") as mf:
+                      json.dump({
+                          "hash": digest,
+                          "vertices": vertices,
+                          "triangles": triangles,
+                          "size_kb": size_kb,
+                      }, mf)
+                  rebuilt += 1
 
               models.append({
                   "name": stem,
@@ -91,6 +158,8 @@ jobs:
                   "triangles": triangles,
                   "size_kb": size_kb,
               })
+
+          print(f"Summary: {rebuilt} rebuilt, {cached} cached", flush=True)
 
           with open(".github/pages/index.html", "r", encoding="utf-8") as f:
               template = f.read()
@@ -103,6 +172,13 @@ jobs:
           with open("_site/index.html", "w", encoding="utf-8") as f:
               f.write(rendered)
           PY
+
+      - name: Save updated gallery GLB cache
+        if: ${{ inputs.force_rebuild }}
+        uses: actions/cache/save@v4
+        with:
+          path: .glb_cache
+          key: glb-cache-${{ github.run_id }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
