@@ -1,0 +1,153 @@
+// Procedural DNA Double Helix Molecular Model
+// Demonstrates intertwined sugar-phosphate backbones, major/minor groove
+// asymmetry, phosphate spheres, and color-coded A-T / G-C base-pair rungs.
+
+type Vec3   = (x: float, y: float, z: float);
+type Color  = (r: float, g: float, b: float);
+type Vertex = (position: Vec3, color: Color);
+
+let pi: float = 3.14159265359;
+
+// --- Math & Vector Helpers ---
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn lerp(a: float, b: float, t: float) -> float = a + (b - a) * t;
+
+fn smoothstep(edge0: float, edge1: float, x: float) -> float {
+    t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn v3(x: float, y: float, z: float) -> Vec3 = (x: x, y: y, z: z);
+
+fn tilt_pt(p: Vec3) -> Vec3 {
+    // Tilt 38 deg around Z and -18 deg around X so the double-helix wave reads clearly in iso view
+    az = 0.66;
+    ax = -0.31;
+    x1 = p.x * cos(az) - p.y * sin(az);
+    y1 = p.x * sin(az) + p.y * cos(az);
+    y2 = y1 * cos(ax) - p.z * sin(ax);
+    z2 = y1 * sin(ax) + p.z * cos(ax);
+    v3(x1, y2, z2)
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 = (x: a.x + b.x, y: a.y + b.y, z: a.z + b.z);
+
+fn scale3(v: Vec3, s: float) -> Vec3 = (x: v.x * s, y: v.y * s, z: v.z * s);
+
+fn rgb(r: float, g: float, b: float) -> Color = (r: r, g: g, b: b);
+
+// --- Primitives ---
+fn sphere_mesh(cx: float, cy: float, cz: float, r: float, res_u: int, res_v: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: res_v, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        phi = v * pi;
+        sp = sin(phi);
+        (
+            position: tilt_pt(v3(cx + r * sp * cos(theta), cy + r * cos(phi), cz + r * sp * sin(theta))),
+            color: col,
+        )
+    })
+}
+
+fn swept_tube(curve: Spline, radius: float, res_u: int, col: Color) -> Surface {
+    gridmesh(res_u: res_u, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        f = eval_frame(curve, u);
+        theta = v * 2.0 * pi;
+        offset = add3(
+            scale3(f.normal, cos(theta) * radius),
+            scale3(f.binormal, sin(theta) * radius),
+        );
+        (position: add3(f.position, offset), color: col)
+    })
+}
+
+// --- Helical Sugar-Phosphate Backbone ---
+fn backbone_strand(phase_offset: float, r_helix: float, height: float, turns: float, col: Color) -> Surface {
+    // Smooth helical ribbon tube
+    pts = range(0, 56) |>> fn(i: int) -> Vec3 {
+        t = i / 55.0;
+        ang = t * turns * 2.0 * pi + phase_offset;
+        tilt_pt(v3(cos(ang) * r_helix, (t - 0.5) * height, sin(ang) * r_helix))
+    };
+    swept_tube(spline(pts), 0.145, 140, col)
+}
+
+// --- Base-Pair Rung with Phosphate Nodes & Central H-Bond Collar ---
+fn base_pair_rung(
+    idx: int,
+    total: int,
+    r_helix: float,
+    height: float,
+    turns: float,
+    groove_offset: float,
+    seed: int
+) -> Surface {
+    t = (idx + 0.5) / (total * 1.0);
+    y = (t - 0.5) * height;
+    ang1 = t * turns * 2.0 * pi;
+    ang2 = ang1 + groove_offset;
+
+    p1_raw = v3(cos(ang1) * r_helix, y, sin(ang1) * r_helix);
+    p2_raw = v3(cos(ang2) * r_helix, y, sin(ang2) * r_helix);
+    mid_raw = v3(lerp(p1_raw.x, p2_raw.x, 0.5), y, lerp(p1_raw.z, p2_raw.z, 0.5));
+
+    // Deterministic A-T (coral/gold) or G-C (emerald/cobalt) nucleotide pairing
+    kind = rand(seed, 100, idx, 1);
+    flip = rand(seed, 100, idx, 2);
+
+    at_a = rgb(0.92, 0.28, 0.24);
+    at_b = rgb(0.94, 0.72, 0.20);
+    gc_a = rgb(0.14, 0.72, 0.48);
+    gc_b = rgb(0.18, 0.44, 0.90);
+
+    c1 = if kind < 0.5 {
+        if flip < 0.5 { at_a } else { at_b }
+    } else {
+        if flip < 0.5 { gc_a } else { gc_b }
+    };
+    c2 = if kind < 0.5 {
+        if flip < 0.5 { at_b } else { at_a }
+    } else {
+        if flip < 0.5 { gc_b } else { gc_a }
+    };
+
+    phos_col = rgb(0.84, 0.88, 0.96);
+    bond_col = rgb(0.94, 0.95, 0.98);
+
+    // Phosphate spheres on both backbones
+    ph1 = sphere_mesh(p1_raw.x, p1_raw.y, p1_raw.z, 0.22, 16, 12, phos_col);
+    ph2 = sphere_mesh(p2_raw.x, p2_raw.y, p2_raw.z, 0.22, 16, 12, phos_col);
+
+    // Half-rungs meeting at hydrogen-bond collar
+    p1 = tilt_pt(p1_raw);
+    p2 = tilt_pt(p2_raw);
+    p1_in = tilt_pt(v3(lerp(p1_raw.x, mid_raw.x, 0.86), y, lerp(p1_raw.z, mid_raw.z, 0.86)));
+    p2_in = tilt_pt(v3(lerp(p2_raw.x, mid_raw.x, 0.86), y, lerp(p2_raw.z, mid_raw.z, 0.86)));
+
+    half1 = swept_tube(spline([p1, p1_in]), 0.11, 10, c1);
+    half2 = swept_tube(spline([p2, p2_in]), 0.11, 10, c2);
+    h_bond = swept_tube(spline([p1_in, p2_in]), 0.065, 6, bond_col);
+
+    combine([ph1, ph2, half1, half2, h_bond])
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    r_helix = 1.22;
+    height = 10.8;
+    turns = 2.0;
+    // Asymmetric 140-degree offset creates realistic major & minor grooves
+    groove_offset = 2.44;
+
+    strand_1 = backbone_strand(0.0, r_helix, height, turns, rgb(0.24, 0.52, 0.82));
+    strand_2 = backbone_strand(groove_offset, r_helix, height, turns, rgb(0.36, 0.66, 0.90));
+
+    rungs = combine(range(0, 18) |>> fn(i: int) -> Surface {
+        base_pair_rung(i, 18, r_helix, height, turns, groove_offset, seed)
+    });
+
+    combine([strand_1, strand_2, rungs]) |> material(roughness: 0.18, metallic: 0.12)
+}
