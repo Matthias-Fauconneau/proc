@@ -117,7 +117,7 @@ Diagnostics are emitted via Ariadne. Errors highlight the site of declaration al
 
 ```text
 Error[E0115]: Function `leaf_vertex` returned value of unexpected type
-   ╭─[examples/leaf.ulam:88:31]
+   ╭─[<example>.ulam:88:31]
    │
  88 │ fn leaf_vertex(u: float) -> Vertex {
     │                             ────── expected `Vertex` due to this return type annotation
@@ -137,7 +137,7 @@ Error[E0115]: Function `leaf_vertex` returned value of unexpected type
 ```fish
 git clone https://github.com/Matthias-Fauconneau/ulam.git
 cd ulam
-cargo run --release -- examples/common.ulam examples/triptych.ulam examples/triptych.glb
+cargo run --release -- examples/common.ulam examples/steinway_harp.ulam examples/steinway_piano.ulam examples/steinway_piano.glb
 ```
 
 You can also pass multiple `.ulam` modules; they are concatenated in order before parsing (with diagnostics mapped back to each original file):
