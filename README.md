@@ -131,6 +131,12 @@ For syntax guidelines, strict typing invariants, canonical generator patterns (`
 
 ---
 
+## Used By
+
+* [`iso-hex-renderer`](https://github.com/Matthias-Fauconneau/iso-hex-renderer) — Real-time 2.5D isometric hex world in Rust/Vulkano using `ulam` to synthesize modular mangrove and river topology tiles into `.glb` assets.
+
+---
+
 ## License
 
 Copyright (c) 2026 Matthias Fauconneau. All rights reserved.
