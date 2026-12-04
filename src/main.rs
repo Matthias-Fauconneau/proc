@@ -229,7 +229,7 @@ fn build_main_args<'t>(
 				if resolved_ty.kind == TypeKind::Integer {
 					eval_args.push(EvaluatedArg {
 						name: Some(Spanned::new(seed_param.name.inner, seed_param.name.span)),
-						value: Spanned::new(Value::Integer(42), span),
+						value: Spanned::new(Value::Integer(47), span),
 						span,
 					});
 				}
