@@ -13,7 +13,7 @@
   </tr>
   <tr>
     <td><a href="examples/anemone.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/anemone.png" alt="anemone" /></a></td>
-    <td><a href="examples/pagoda.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/pagoda.png" alt="pagoda" /></a></td>
+    <td><a href="examples/pagoda_lotus_pond.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/pagoda_lotus_pond.png" alt="pagoda_lotus_pond" /></a></td>
     <td><a href="examples/orrery.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/orrery.png" alt="orrery" /></a></td>
     <td><a href="examples/jellyfish.ulam"><img src="https://raw.githubusercontent.com/Matthias-Fauconneau/gh-assets/master/ulam/jellyfish.png" alt="jellyfish" /></a></td>
   </tr>

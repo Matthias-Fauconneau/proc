@@ -1,0 +1,318 @@
+#!/usr/bin/env -S ulam common.ulam pagoda.ulam lotus.ulam pagoda_lotus_pond.ulam
+// Procedural Pagoda Lotus Pond
+// Composes the three-tiered Japanese pagoda and lotus blossoms in a sculpted
+// garden pond with mossy stone banks, stepping stones, reeds, and lily pads.
+
+fn yaw_frame(pos: Vec3, yaw: float, scale_val: float) -> Frame {
+    c = cos(yaw);
+    s = sin(yaw);
+    (
+        position: pos,
+        tangent: (x: 0.0, y: 1.0, z: 0.0),
+        normal: (x: c, y: 0.0, z: s),
+        binormal: (x: -s, y: 0.0, z: c),
+        scale: (x: scale_val, y: scale_val, z: scale_val),
+    )
+}
+
+fn translate_surface(surface: Surface, offset: Vec3) -> Surface {
+    place(model: surface, on: yaw_frame(offset, 0.0, 1.0))
+}
+
+// --- 1. Sculpted Pond Basin & Mossy Garden Bank ---
+fn pond_basin(seed: int, pond_radius: float) -> Surface {
+    gridmesh(res_u: 72, res_v: 44, tex_res: 128, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        // Organic shore undulation
+        shore_wave = 1.0 + 0.07 * sin(theta * 3.0 + 0.5) + 0.04 * cos(theta * 5.0 - 1.1);
+        r = v * pond_radius * shore_wave;
+        px = cos(theta) * r;
+        pz = sin(theta) * r;
+
+        // Basin profile: deep silt floor in the middle, rising to a mossy bank near the rim
+        floor_y = -0.95 + 0.12 * sin(px * 0.6 + pz * 0.5);
+        bank_t = smoothstep(0.66, 0.88, v);
+        rim_drop = smoothstep(0.92, 1.0, v) * 0.55;
+        undulation = 0.14 * sin(theta * 4.0 - 0.7) + 0.08 * cos(px * 0.9 - pz * 0.8);
+        py = lerp(floor_y, 0.48 + undulation, bank_t) - rim_drop;
+
+        cell = worley(seed + 31, px * 2.1, 0.0, pz * 2.1);
+        wet = smoothstep(0.20, -0.15, py);
+        moss = smoothstep(0.30, 0.72, sin(px * 1.4 + pz * 1.7) * 0.5 + 0.5) * smoothstep(0.02, 0.42, py);
+
+        silt_color = rgb(0.10, 0.10, 0.08);
+        stone_color = rgb(0.18 + 0.07 * cell.edge, 0.18 + 0.07 * cell.edge, 0.17 + 0.06 * cell.edge);
+        moss_color = rgb(0.12, 0.29, 0.11);
+
+        base_color = lerp_color(stone_color, silt_color, wet);
+        final_color = lerp_color(base_color, moss_color, moss);
+
+        (position: v3(px, py, pz), color: final_color)
+    }) |> material(roughness: 0.88, metallic: 0.0)
+}
+
+// --- 2. Reflective Pond Water ---
+fn pond_water(pond_radius: float) -> Surface {
+    gridmesh(res_u: 64, res_v: 36, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        shore_wave = 1.0 + 0.07 * sin(theta * 3.0 + 0.5) + 0.04 * cos(theta * 5.0 - 1.1);
+        r = v * pond_radius * 0.89 * shore_wave;
+        px = cos(theta) * r;
+        pz = sin(theta) * r;
+
+        ripple = 0.008 * sin(px * 2.3 + pz * 1.7) * cos(pz * 2.0 - px * 1.5);
+        depth_shade = smoothstep(0.55, 0.95, v);
+        water_color = lerp_color(rgb(0.03, 0.15, 0.14), rgb(0.06, 0.21, 0.18), depth_shade);
+
+        (position: v3(px, ripple, pz), color: water_color)
+    }) |> material(roughness: 0.08, metallic: 0.06)
+}
+
+// --- 3. Sculpted Garden Boulders ---
+fn garden_boulder(seed: int, radius_x: float, radius_y: float, radius_z: float) -> Surface {
+    gridmesh(res_u: 20, res_v: 14, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        phi = v * pi;
+        sp = sin(phi);
+        nx = cos(theta) * sp;
+        ny = cos(phi);
+        nz = sin(theta) * sp;
+
+        cell = worley(seed, nx * 1.8, ny * 1.8, nz * 1.8);
+        crag = 0.82 + 0.22 * cell.edge + 0.08 * sin(nx * 3.0 + nz * 2.5);
+        px = nx * radius_x * crag;
+        py = ny * radius_y * crag;
+        pz = nz * radius_z * crag;
+
+        moss = smoothstep(0.20, 0.65, ny) * smoothstep(0.35, 0.70, cell.hash);
+        stone = rgb(0.34 + 0.06 * cell.edge, 0.34 + 0.06 * cell.edge, 0.35 + 0.05 * cell.edge);
+        moss_tint = rgb(0.20, 0.38, 0.17);
+        color = lerp_color(stone, moss_tint, moss);
+
+        (position: v3(px, py, pz), color: color)
+    }) |> material(roughness: 0.86, metallic: 0.0)
+}
+
+// --- 4. Stepping Stones (Tobi-ishi) ---
+fn stepping_stone(seed: int, radius: float, height: float) -> Surface {
+    gridmesh(res_u: 24, res_v: 12, eval_point: fn(u: float, v: float) -> Vertex {
+        theta = u * 2.0 * pi;
+        lobe = 1.0 + 0.12 * sin(theta * 3.0 + seed * 0.7) + 0.06 * cos(theta * 5.0 - seed * 0.4);
+        // Profile: flat top with beveled side down into water
+        profile_r = if v < 0.65 {
+            (v / 0.65) * radius * 0.92
+        } else {
+            lerp(radius * 0.92, radius, (v - 0.65) / 0.35)
+        };
+        py = if v < 0.65 {
+            height
+        } else {
+            lerp(height, -0.22, smoothstep(0.65, 1.0, v))
+        };
+
+        px = cos(theta) * profile_r * lobe;
+        pz = sin(theta) * profile_r * lobe;
+
+        grain = worley(seed + 7, px * 3.0, 0.0, pz * 3.0);
+        wet = smoothstep(0.05, -0.08, py);
+        dry_stone = rgb(0.50 + 0.07 * grain.hash, 0.49 + 0.07 * grain.hash, 0.46 + 0.06 * grain.hash);
+        wet_stone = rgb(0.24, 0.25, 0.23);
+
+        (position: v3(px, py, pz), color: lerp_color(dry_stone, wet_stone, wet))
+    }) |> material(roughness: 0.80, metallic: 0.0)
+}
+
+fn stepping_stone_path(seed: int) -> Surface {
+    // Path curving from the front shore (+Z) to the pagoda stairs at (0, 0, 1.55)
+    positions = [
+        v3(-0.20, 0.0, 2.25),
+        v3(-0.75, 0.0, 3.45),
+        v3(-1.35, 0.0, 4.70),
+        v3(-1.60, 0.0, 6.00),
+        v3(-1.45, 0.0, 7.30),
+        v3(-1.10, 0.0, 8.55),
+    ];
+    stones = range(0, 6) |>> fn(i: int) -> Surface {
+        rad = 0.46 + 0.08 * rand(seed, 50, i, 0);
+        h = 0.09 + 0.02 * rand(seed, 50, i, 1);
+        stone = stepping_stone(seed + i * 13, rad, h);
+        translate_surface(stone, positions[i])
+    };
+    combine(stones)
+}
+
+// --- 5. Lotus Blossom & Lily Pad Variants ---
+fn lotus_blossom_unit(seed: int, open_amount: float) -> Surface {
+    // Graceful curved stem rising from below the water
+    stem_curve = spline([
+        (x: -0.6, y: -1.4, z: -0.3),
+        (x: -0.3, y: 0.1,  z: -0.15),
+        (x:  0.1, y: 1.5,  z:  0.08),
+        (x:  0.0, y: 2.5,  z:  0.0),
+    ]);
+    head = eval_frame(stem_curve, 1.0).position;
+    stem = stem_surface(stem_curve, base_r: 0.20, tip_r: 0.14);
+
+    inner_petal = lotus_petal(length: 2.1, max_width: 0.72, cup: 0.42);
+    mid_petal   = lotus_petal(length: 2.55, max_width: 0.92, cup: 0.45);
+    outer_petal = lotus_petal(length: 2.75, max_width: 1.02, cup: 0.36);
+
+    inner_tilt = lerp(0.22, 0.42, open_amount);
+    mid_tilt   = lerp(0.40, 0.78, open_amount);
+    outer_tilt = lerp(0.62, 1.14, open_amount);
+
+    inner_ring = petal_ring(inner_petal, head, 6,  0.22, inner_tilt, 0.0,       0.95, 1, seed);
+    mid_ring   = petal_ring(mid_petal,   head, 8,  0.30, mid_tilt,   pi / 8.0,  1.00, 2, seed);
+    outer_ring = petal_ring(outer_petal, head, 10, 0.38, outer_tilt, pi / 10.0, 1.05, 3, seed);
+
+    pod = place(
+        model: seed_pod(),
+        on: radial_frame(head, 0.0, 0.0, 0.95),
+    );
+
+    base_stamen = stamen();
+    stamens = range(0, 14) |>> fn(i: int) -> Surface {
+        theta = (i / 14.0) * 2.0 * pi;
+        tilt = 0.28 + (rand(seed, 4, i, 0) - 0.5) * 0.10;
+        s = 0.85 + rand(seed, 4, i, 1) * 0.22;
+        pos = v3(head.x + cos(theta) * 0.38, head.y + 0.16, head.z + sin(theta) * 0.38);
+        place(model: base_stamen, on: radial_frame(pos, theta, tilt, s))
+    };
+
+    combine([stem, inner_ring, mid_ring, outer_ring, pod, combine(stamens)])
+        |> material(roughness: 0.42, metallic: 0.0)
+}
+
+fn pond_lotuses(seed: int) -> Surface {
+    base_pad = lily_pad(radius: 1.0) |> material(roughness: 0.52, metallic: 0.0);
+    open_lotus = lotus_blossom_unit(seed + 101, 0.95);
+    half_lotus = lotus_blossom_unit(seed + 202, 0.45);
+
+    // Floating lily pads placed around the pond (avoiding central island & stepping stones)
+    pad_specs = [
+        // Front-right cluster
+        (x:  3.8, z:  4.5, r: 0.95, yaw: 0.4),
+        (x:  5.2, z:  3.2, r: 0.80, yaw: 2.1),
+        (x:  2.7, z:  5.8, r: 0.72, yaw: 4.0),
+        (x:  4.9, z:  5.5, r: 0.65, yaw: 1.3),
+        (x:  6.1, z:  1.6, r: 0.88, yaw: 5.2),
+        // Front-left cluster
+        (x: -4.4, z:  4.0, r: 0.92, yaw: 1.8),
+        (x: -5.6, z:  2.4, r: 0.78, yaw: 3.5),
+        (x: -3.6, z:  6.1, r: 0.84, yaw: 0.9),
+        (x: -5.3, z:  5.4, r: 0.64, yaw: 4.7),
+        // Side & back clusters
+        (x:  5.8, z: -2.2, r: 0.90, yaw: 2.9),
+        (x:  4.9, z: -4.5, r: 0.76, yaw: 0.2),
+        (x: -5.7, z: -1.8, r: 0.86, yaw: 3.9),
+        (x: -4.8, z: -4.6, r: 0.74, yaw: 5.5),
+        (x:  1.4, z: -6.4, r: 0.82, yaw: 1.1),
+        (x: -1.6, z: -6.6, r: 0.70, yaw: 4.4),
+    ];
+
+    pads = range(0, 15) |>> fn(i: int) -> Surface {
+        spec = pad_specs[i];
+        place(model: base_pad, on: yaw_frame(v3(spec.x, 0.02, spec.z), spec.yaw, spec.r))
+    };
+
+    // Blooming lotus flowers rising among the lily pads
+    blossom_specs = [
+        (x:  3.5, z:  4.8, s: 0.21, yaw: 0.8, open: true),
+        (x:  5.4, z:  3.8, s: 0.17, yaw: 2.4, open: false),
+        (x:  2.2, z:  6.1, s: 0.18, yaw: 4.1, open: true),
+        (x: -4.2, z:  4.4, s: 0.20, yaw: 1.5, open: true),
+        (x: -5.5, z:  2.9, s: 0.16, yaw: 3.8, open: false),
+        (x: -3.3, z:  6.4, s: 0.18, yaw: 5.0, open: true),
+        (x:  5.9, z: -2.0, s: 0.19, yaw: 2.1, open: true),
+        (x: -5.6, z: -2.1, s: 0.17, yaw: 0.4, open: false),
+    ];
+
+    blossoms = range(0, 8) |>> fn(i: int) -> Surface {
+        spec = blossom_specs[i];
+        model = if spec.open { open_lotus } else { half_lotus };
+        place(model: model, on: yaw_frame(v3(spec.x, 0.0, spec.z), spec.yaw, spec.s))
+    };
+
+    combine([combine(pads), combine(blossoms)])
+}
+
+// --- 6. Pond-side Reeds & Cattails ---
+fn reed_clump(seed: int, center: Vec3, count: int) -> Surface {
+    blades = range(0, count) |>> fn(i: int) -> Surface {
+        angle = rand(seed, 70, i, 0) * 2.0 * pi;
+        dist = rand(seed, 70, i, 1) * 0.48;
+        height = 1.2 + rand(seed, 70, i, 2) * 0.95;
+        lean = 0.20 + rand(seed, 70, i, 3) * 0.32;
+        bx = center.x + cos(angle) * dist;
+        bz = center.z + sin(angle) * dist;
+        lx = cos(angle) * lean;
+        lz = sin(angle) * lean;
+
+        curve = spline([
+            v3(bx, center.y - 0.15, bz),
+            v3(bx + lx * 0.3, center.y + height * 0.45, bz + lz * 0.3),
+            v3(bx + lx, center.y + height, bz + lz),
+        ]);
+        stalk = stem_surface(curve, base_r: 0.032, tip_r: 0.008);
+        if i % 3 == 0 {
+            head_pos = eval_frame(curve, 0.80).position;
+            cattail = cyl_y(head_pos.x, head_pos.y - 0.12, head_pos.y + 0.16, head_pos.z, 0.042, 0.038, 10, rgb(0.28, 0.14, 0.07));
+            combine([stalk, cattail])
+        } else {
+            stalk
+        }
+    };
+    combine(blades) |> material(roughness: 0.65, metallic: 0.0)
+}
+
+// --- 7. Shore Boulders & Framing ---
+fn shore_rocks(seed: int) -> Surface {
+    rock_specs = [
+        (x:  7.8, y: 0.20, z:  4.8, rx: 1.05, ry: 0.58, rz: 0.85, yaw: 0.4),
+        (x:  8.5, y: 0.28, z:  3.6, rx: 0.72, ry: 0.45, rz: 0.68, yaw: 1.7),
+        (x: -7.9, y: 0.22, z:  4.5, rx: 1.10, ry: 0.62, rz: 0.80, yaw: 2.3),
+        (x: -4.2, y: 0.25, z:  7.8, rx: 0.92, ry: 0.48, rz: 0.76, yaw: 0.8),
+        (x:  3.8, y: 0.24, z:  7.9, rx: 0.88, ry: 0.46, rz: 0.72, yaw: 2.6),
+        (x: -8.6, y: 0.26, z: -2.8, rx: 0.95, ry: 0.55, rz: 0.90, yaw: 0.9),
+        (x:  7.4, y: 0.24, z: -5.2, rx: 1.15, ry: 0.68, rz: 0.88, yaw: 4.1),
+        (x: -5.4, y: 0.28, z: -7.6, rx: 1.00, ry: 0.60, rz: 0.82, yaw: 3.0),
+        (x:  2.8, y: 0.25, z: -8.4, rx: 1.25, ry: 0.70, rz: 0.92, yaw: 1.2),
+    ];
+    rocks = range(0, 9) |>> fn(i: int) -> Surface {
+        s = rock_specs[i];
+        boulder = garden_boulder(seed + i * 29, s.rx, s.ry, s.rz);
+        place(model: boulder, on: yaw_frame(v3(s.x, s.y, s.z), s.yaw, 1.0))
+    };
+    combine(rocks)
+}
+
+// --- Assembly ---
+fn main(seed: int) -> Surface {
+    pond_radius = 10.6;
+    basin = pond_basin(seed, pond_radius);
+    water = pond_water(pond_radius);
+
+    // Three-tiered Japanese pagoda on its mossy rock island, shifted slightly back (-Z)
+    // so the foreground pond, stepping stones, and lotus blossoms have open water.
+    pagoda_island = combine([
+        rock_base(seed),
+        pagoda_story(y0: 0.82, story_h: 1.65, half_w: 1.55, eave_r: 2.60, roof_h: 1.10, top_r: 1.25),
+        pagoda_story(y0: 3.12, story_h: 1.45, half_w: 1.25, eave_r: 2.20, roof_h: 1.00, top_r: 0.98),
+        pagoda_story(y0: 5.15, story_h: 1.30, half_w: 0.98, eave_r: 1.88, roof_h: 1.05, top_r: 0.16),
+        sorin_spire(7.42),
+    ]);
+    pagoda = translate_surface(pagoda_island, v3(0.0, 0.0, -1.2));
+
+    stones = stepping_stone_path(seed);
+    lotuses = pond_lotuses(seed);
+    rocks = shore_rocks(seed);
+
+    reeds = combine([
+        reed_clump(seed + 11, v3( 8.2, 0.25,  1.8), 10),
+        reed_clump(seed + 22, v3(-8.0, 0.22,  1.4), 9),
+        reed_clump(seed + 33, v3( 6.2, 0.28, -6.8), 11),
+        reed_clump(seed + 44, v3(-6.8, 0.26, -6.2), 10),
+    ]);
+
+    combine([basin, water, pagoda, stones, lotuses, rocks, reeds])
+}

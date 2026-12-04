@@ -96,13 +96,14 @@ jobs:
               with open(script_path, "r", encoding="utf-8") as f:
                   first_line = f.readline().strip()
 
-              prefix = "#!/usr/bin/env ulam "
-              if not first_line.startswith(prefix):
+              prefixes = ("#!/usr/bin/env -S ulam ", "#!/usr/bin/env ulam ")
+              matched_prefix = next((p for p in prefixes if first_line.startswith(p)), None)
+              if matched_prefix is None:
                   raise RuntimeError(f"{script_path}: missing shebang header")
 
               modules = [
                   os.path.join(script_dir, mod)
-                  for mod in first_line[len(prefix):].split()
+                  for mod in first_line[len(matched_prefix):].split()
               ]
               digest = model_hash(modules)
 
